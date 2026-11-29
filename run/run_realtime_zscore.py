@@ -29,19 +29,19 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(DLINE_DIR))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from dline.app import load_model, predict, train_and_save
+from dline.app import load_model, predict, train_and_save, train_only
 from binanace.future.future_klines import fetch_klines
 from decimal import Decimal, ROUND_FLOOR
 
 # ---------- 参数配置 ----------
 SYMBOL = "BTCUSDT"
 INTERVAL = "12h"       # K 线周期: 1m, 5m, 1h, 1d 等
-LIMIT = 150          # 拉取条数（Binance 单次最多 1000）
+LIMIT = 180          # 拉取条数（Binance 单次最多 1000）
 SEQ_LEN = 30
 WINDOW_SIZE = SEQ_LEN      # 滚动 Z-Score 窗口# 输入序列长度（用过去 30 根 K 线）
 PRED_LEN = 3          # 预测未来 5 根 K 线
 EPOCHS = 100
-PER_EPOCHS = 10
+PER_EPOCHS = 15
 TRADE_FEE_RATE = 0.0005
 STOP_MARKET_RATE = 0.1
 PROFIT_MARKET_RATE=0.1
@@ -78,16 +78,14 @@ def dojob():
     stand_features(kline_df,WINDOW_SIZE)
     data_np = kline_df[FEATURE_COLUMNS].to_numpy(dtype=np.float64)
     train_data = data_np
-    train_and_save(
+    model = train_only(
         data=train_data,
-        save_path=str(MODEL_PATH),
         seq_len=SEQ_LEN,
         pred_len=PRED_LEN,
         epochs=PER_EPOCHS,
-        log=False,
+        log=False
     )
     preData = data_np[-SEQ_LEN:]
-    model = load_model(str(MODEL_PATH))
     scaled_pred = predict(preData, model)
     restored = restore_predictions_included_self(
         scaled_pred,
