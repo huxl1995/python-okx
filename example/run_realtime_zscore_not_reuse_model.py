@@ -26,7 +26,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(DLINE_DIR))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from dline.app import load_model, predict, train_and_save
+from dline.app import load_model, predict, train_and_save, train_only
 from binanace.future.future_klines import fetch_klines
 from decimal import Decimal, ROUND_FLOOR
 
@@ -38,7 +38,7 @@ SEQ_LEN = 30
 WINDOW_SIZE = SEQ_LEN      # 滚动 Z-Score 窗口# 输入序列长度（用过去 30 根 K 线）
 PRED_LEN = 3          # 预测未来 5 根 K 线
 EPOCHS = 100
-PER_EPOCHS = 10
+PER_EPOCHS = 15
 TRADE_FEE_RATE = 0.0005
 STOP_MARKET_RATE = 1
 PROFIT_MARKET_RATE=1
@@ -51,7 +51,7 @@ CURRENT_PRICE=0
 STOP_MARKET_PRICE=0
 PROFIT_MARKET_PRICE=0
 
-LABEL = "future_rtz"
+LABEL = "not_reuse_future_rtz"
 MODEL_NAME = (
     str(LIMIT) + "_" +str(SEED)+"_"+ INTERVAL + "_" + str(EPOCHS) + "_" + str(PER_EPOCHS)
     + "_" + str(SEQ_LEN) + "_" + str(PRED_LEN) + "_" + str(TRADE_FEE_RATE)
@@ -73,29 +73,7 @@ torch.manual_seed(SEED)
 def simBTC():
     global MONEY, CLEAR_MONEY  # 提到函数最顶部声明
 
-    # 1. 从 Binance 拉取 K 线
-    print(f"拉取 {SYMBOL} {INTERVAL} K 线，limit={LIMIT} ...")
     end_time = datetime(2026, 1, 20, 0, 0, 0)
-    kline_df = fetch_klines(symbol=SYMBOL, interval=INTERVAL, limit=LIMIT, end_time=int(end_time.timestamp()) * 1000)
-    raw_data = kline_df.copy()
-    print(kline_df.tail(3))
-
-    # 2. 特征标准化
-    stand_features(kline_df,WINDOW_SIZE)
-    data_np = kline_df[FEATURE_COLUMNS].to_numpy(dtype=np.float64)
-    train_data = data_np
-    print(f"训练样本数: {len(train_data)}, 输入窗口: {train_data.shape}")
-
-    # 4. 训练 DLinearForStock 并保存
-    train_and_save(
-        data=train_data,
-        save_path=str(MODEL_PATH),
-        seq_len=SEQ_LEN,
-        pred_len=PRED_LEN,
-        epochs=EPOCHS,
-    )
-    init_model_name = MODEL_NAME + ".init"
-    shutil.copy(MODEL_PATH, Path(__file__).parent / init_model_name)
 
     # 将核心持仓量、仓位数据初始化为 Decimal 确保全局运算一致
     num = 0
@@ -111,16 +89,14 @@ def simBTC():
         stand_features(kline_df,WINDOW_SIZE)
         data_np = kline_df[FEATURE_COLUMNS].to_numpy(dtype=np.float64)
         train_data = data_np
-        train_and_save(
+        model=train_only(
             data=train_data,
-            save_path=str(MODEL_PATH),
             seq_len=SEQ_LEN,
             pred_len=PRED_LEN,
             epochs=PER_EPOCHS,
             log=False
         )
         preData = data_np[-SEQ_LEN:]
-        model = load_model(str(MODEL_PATH))
         scaled_pred = predict(preData, model)
 
         restored = restore_predictions_included_self(

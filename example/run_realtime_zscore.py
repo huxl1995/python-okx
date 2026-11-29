@@ -40,8 +40,8 @@ PRED_LEN = 3          # 预测未来 5 根 K 线
 EPOCHS = 100
 PER_EPOCHS = 10
 TRADE_FEE_RATE = 0.0005
-STOP_MARKET_RATE = 0.1
-PROFIT_MARKET_RATE=0.15
+STOP_MARKET_RATE = 1
+PROFIT_MARKET_RATE=1
 SEED=38
 # 全局变量定义
 MONEY = 0
@@ -75,7 +75,7 @@ def simBTC():
 
     # 1. 从 Binance 拉取 K 线
     print(f"拉取 {SYMBOL} {INTERVAL} K 线，limit={LIMIT} ...")
-    end_time = datetime(2025, 1, 20, 0, 0, 0)
+    end_time = datetime(2026, 1, 20, 0, 0, 0)
     kline_df = fetch_klines(symbol=SYMBOL, interval=INTERVAL, limit=LIMIT, end_time=int(end_time.timestamp()) * 1000)
     raw_data = kline_df.copy()
     print(kline_df.tail(3))
