@@ -133,6 +133,7 @@ def state3(restored, quant, close_price):
     # 2. 核心逻辑重构
     # 2. 核心逻辑重构
     if close_price > max_close:
+        print(f"side is SELL")
         if quant > 0:
             return -1 * quant
         elif quant == 0:
@@ -141,6 +142,7 @@ def state3(restored, quant, close_price):
             return Decimal('0')
 
     elif close_price < min_close:
+        print(f"side is BUY")
         if quant == 0:
             return (Decimal('2000') / Decimal(str(close_price))).quantize(Decimal('0.001'), ROUND_FLOOR)
         elif quant < 0:
