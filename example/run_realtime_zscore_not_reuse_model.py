@@ -33,7 +33,7 @@ from decimal import Decimal, ROUND_FLOOR
 # ---------- 参数配置 ----------
 SYMBOL = "BTCUSDT"
 INTERVAL = "12h"       # K 线周期: 1m, 5m, 1h, 1d 等
-LIMIT = 150          # 拉取条数（Binance 单次最多 1000）
+LIMIT = 180          # 拉取条数（Binance 单次最多 1000）
 SEQ_LEN = 30
 WINDOW_SIZE = SEQ_LEN      # 滚动 Z-Score 窗口# 输入序列长度（用过去 30 根 K 线）
 PRED_LEN = 3          # 预测未来 5 根 K 线
@@ -44,13 +44,12 @@ STOP_MARKET_RATE = 1
 PROFIT_MARKET_RATE=1
 SEED=38
 # 全局变量定义
-MONEY = 0
 CLEAR_MONEY = 0
 PRICE=0
 CURRENT_PRICE=0
 STOP_MARKET_PRICE=0
 PROFIT_MARKET_PRICE=0
-
+TIMES=0
 LABEL = "not_reuse_future_rtz"
 MODEL_NAME = (
     str(LIMIT) + "_" +str(SEED)+"_"+ INTERVAL + "_" + str(EPOCHS) + "_" + str(PER_EPOCHS)
@@ -71,20 +70,21 @@ random.seed(SEED)
 np.random.seed(SEED)
 torch.manual_seed(SEED)
 def simBTC():
-    global MONEY, CLEAR_MONEY  # 提到函数最顶部声明
+    global CLEAR_MONEY  # 提到函数最顶部声明
 
-    end_time = datetime(2026, 1, 20, 0, 0, 0)
+    begin_time = datetime(2022, 11, 1, 0, 0, 0)
+    end_time = datetime(2026, 11, 28, 0, 0, 0)
 
     # 将核心持仓量、仓位数据初始化为 Decimal 确保全局运算一致
     num = 0
     quant = Decimal('0')
     money_list = []
     control_history = []
-    money_list.append({"date": end_time, "money": 0, "clear_money": 0})
+    money_list.append({"date": begin_time, "clear_money": 0})
 
-    while end_time < datetime.now():
+    while begin_time < end_time:
         time.sleep(0.1)
-        kline_df = fetch_klines(symbol=SYMBOL, interval=INTERVAL, limit=LIMIT, end_time=int(end_time.timestamp()) * 1000)
+        kline_df = fetch_klines(symbol=SYMBOL, interval=INTERVAL, limit=LIMIT, end_time=int(begin_time.timestamp()) * 1000)
         raw_data = kline_df.copy()
         stand_features(kline_df,WINDOW_SIZE)
         data_np = kline_df[FEATURE_COLUMNS].to_numpy(dtype=np.float64)
@@ -106,17 +106,17 @@ def simBTC():
             PRICE_KEYS,
         )
         global PRICE,CURRENT_PRICE,STOP_MARKET_PRICE,PROFIT_MARKET_PRICE
-        stop_change_quant, stop_price = stop_market(kline_df, quant)
-        if stop_change_quant != 0:
-            quant = quant + stop_change_quant
-            MONEY = MONEY - stop_change_quant * stop_price
-            PRICE = stop_price
-            if stop_change_quant <= 0:
-                CLEAR_MONEY = CLEAR_MONEY - stop_change_quant * (
-                            Decimal('1') - Decimal(str(TRADE_FEE_RATE))) * stop_price
-            else:
-                CLEAR_MONEY = CLEAR_MONEY - stop_change_quant * (
-                            Decimal('1') + Decimal(str(TRADE_FEE_RATE))) * stop_price
+        # stop_change_quant, stop_price = stop_market(kline_df, quant)
+        # if stop_change_quant != 0:
+        #     quant = quant + stop_change_quant
+        #     MONEY = MONEY - stop_change_quant * stop_price
+        #     PRICE = stop_price
+        #     if stop_change_quant <= 0:
+        #         CLEAR_MONEY = CLEAR_MONEY - stop_change_quant * (
+        #                     Decimal('1') - Decimal(str(TRADE_FEE_RATE))) * stop_price
+        #     else:
+        #         CLEAR_MONEY = CLEAR_MONEY - stop_change_quant * (
+        #                     Decimal('1') + Decimal(str(TRADE_FEE_RATE))) * stop_price
         # 获取到的变动数量统一强制转为 Decimal
         change_quant = Decimal(str(get_ori_change_quant(kline_df, quant, restored)))
         current_close = Decimal(str(kline_df["close"].to_numpy()[-1]))
@@ -125,7 +125,6 @@ def simBTC():
             quant = quant + change_quant
             PRICE=current_close
             CURRENT_PRICE = current_close
-            MONEY = MONEY - change_quant * current_close
             # 修复原逻辑中 clear_change_quant 误加到常规 change_quant 的逻辑隐患
             if change_quant <= 0:
                 CLEAR_MONEY = CLEAR_MONEY - change_quant * (Decimal('1') - Decimal(str(TRADE_FEE_RATE))) * current_close
@@ -135,15 +134,14 @@ def simBTC():
                 CLEAR_MONEY = CLEAR_MONEY - change_quant * (Decimal('1') + Decimal(str(TRADE_FEE_RATE))) * current_close
                 STOP_MARKET_PRICE=Decimal(1-STOP_MARKET_RATE)*current_close
                 PROFIT_MARKET_PRICE=Decimal(1+PROFIT_MARKET_RATE)*current_close
-        money_str = str(MONEY)
         clear_money_str = str(CLEAR_MONEY)
         print(
             f"num is {num},time is {kline_df['date'].to_numpy()[-1]},state is {change_quant},"
-            f"money is {money_str},quant is {quant},clear state is {change_quant},clear_money is {clear_money_str},clear quant is {quant},"
+            f"money is 0,quant is {quant},clear state is {change_quant},clear_money is {clear_money_str},clear quant is {quant},"
             f"actual clse is {current_close}"
         )
         control_history.append({
-            "date": end_time,
+            "date": begin_time,
             "change": float(change_quant),
             "open": kline_df["open"].to_numpy()[-1],
             "high": kline_df["high"].to_numpy()[-1],
@@ -152,11 +150,10 @@ def simBTC():
         })
         # 修复 Bug: 计算总资产时统一使用 Decimal 乘加，最后转回 str
         money_list.append({
-            "date": end_time,
-            "money": str(MONEY + quant * current_close),
+            "date": begin_time,
             "clear_money": str(CLEAR_MONEY + quant * current_close), # 修改原逻辑中误用常规 quant 的问题
         })
-        end_time = end_time + timedelta(hours=12)
+        begin_time = begin_time + timedelta(hours=12)
         num += 1
 
     control_history = pd.DataFrame(control_history)
@@ -206,33 +203,71 @@ def get_ori_change_quant(kline_df, quant, restored):
 
 
 def state3(restored, quant, close_price):
-    global MONEY  # 显式声明全局变量
     quant = Decimal(str(quant))
     # 1. 修复切片问题，取预测未来的前3个周期的最值
-    min_close = min(restored["close"][0], restored["close"][1], restored["close"][2])
-    max_close = max(restored["close"][0], restored["close"][1], restored["close"][2])
-
+    min_close = min(restored["close"][0], restored["close"][1],restored["close"][2])
+    max_close = max(restored["close"][0], restored["close"][1],restored["close"][2])
     # 2. 核心逻辑重构
     # 2. 核心逻辑重构
     if close_price > max_close:
         if quant > 0:
             return -1 * quant
-        elif quant == 0:
-            return (-1 * Decimal('100000') / Decimal(str(close_price))).quantize(Decimal('0.0001'), ROUND_FLOOR)
+        elif quant==0:
+            return (-1 * Decimal('100000') / Decimal(str(close_price))).quantize(Decimal('0.001'), ROUND_FLOOR)
         else:
             return Decimal('0')
-
     elif close_price < min_close:
-        if quant == 0:
-            return (Decimal('100000') / Decimal(str(close_price))).quantize(Decimal('0.0001'), ROUND_FLOOR)
-        elif quant < 0:
+        if quant<0:
             return -1 * quant
+        elif quant==0:
+            return (Decimal('100000') / Decimal(str(close_price))).quantize(Decimal('0.001'), ROUND_FLOOR)
         else:
             return Decimal('0')
     else:
         # 3. 修复原代码兜底直接清仓/加仓的 Bug：在区间内波动时，保持仓位不动
         return Decimal('0')
 
+def state4(restored, quant, close_price):
+    global TIMES  # 显式声明全局变量
+    quant = Decimal(str(quant))
+    # 1. 修复切片问题，取预测未来的前3个周期的最值
+    min_close = min(restored["close"][0], restored["close"][1],restored["close"][2])
+    max_close = max(restored["close"][0], restored["close"][1],restored["close"][2])
+
+    # 2. 核心逻辑重构
+    # 2. 核心逻辑重构
+    if close_price > max_close:
+        if quant > 0:
+            TIMES=0
+            return -1 * quant
+        elif TIMES<3:
+            if TIMES==0 or TIMES==1:
+                money='30000'
+                TIMES+=1
+            else:
+                money='40000'
+                TIMES+=1
+            return (-1 * Decimal(money) / Decimal(str(close_price))).quantize(Decimal('0.001'), ROUND_FLOOR)
+        else:
+            return Decimal('0')
+
+    elif close_price < min_close:
+        if quant<0:
+            TIMES = 0
+            return -1 * quant
+        elif TIMES<3:
+            if TIMES==0 or TIMES==1:
+                money='30000'
+                TIMES+=1
+            else:
+                money='40000'
+                TIMES+=1
+            return (Decimal(money) / Decimal(str(close_price))).quantize(Decimal('0.001'), ROUND_FLOOR)
+        else:
+            return Decimal('0')
+    else:
+        # 3. 修复原代码兜底直接清仓/加仓的 Bug：在区间内波动时，保持仓位不动
+        return Decimal('0')
 #
 # def state_clear(restored, quant, close_price):
 #     global CLEAR_MONEY  # 显式声明全局变量
