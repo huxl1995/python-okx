@@ -118,7 +118,7 @@ def simBTC():
             if change_quant <= 0:
                 CLEAR_MONEY = CLEAR_MONEY - change_quant * (Decimal('1') - Decimal(str(TRADE_FEE_RATE))) * current_close
                 STOP_MARKET_PRICE=Decimal(1+STOP_MARKET_RATE)*current_close
-                PROFIT_MARKET_PRICE=Decimal(1-STOP_MARKET_PRICE)*current_close
+                PROFIT_MARKET_PRICE=Decimal(1-STOP_MARKET_RATE)*current_close
             else:
                 CLEAR_MONEY = CLEAR_MONEY - change_quant * (Decimal('1') + Decimal(str(TRADE_FEE_RATE))) * current_close
                 STOP_MARKET_PRICE=Decimal(1-STOP_MARKET_RATE)*current_close
