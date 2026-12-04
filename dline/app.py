@@ -138,7 +138,8 @@ def train_and_save(
     model.eval()
     return model
 def train_only(
-    data,
+    model=None,
+    data=None,
     seq_len=30,
     pred_len=5,
     epochs=10,
@@ -173,8 +174,8 @@ def train_only(
 
     dataset = StockDataset(data, seq_len, pred_len)
     train_loader = DataLoader(dataset, batch_size=batch_size, shuffle=True)
-
-    model = DLinearForStock(seq_len=seq_len, pred_len=pred_len, num_features=num_features)
+    if model is None:
+        model = DLinearForStock(seq_len=seq_len, pred_len=pred_len, num_features=num_features)
     criterion = nn.MSELoss()
     optimizer = torch.optim.Adam(model.parameters(), lr=lr)
 
