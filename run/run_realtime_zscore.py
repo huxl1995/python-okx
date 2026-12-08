@@ -45,7 +45,7 @@ PER_EPOCHS = 15
 TRADE_FEE_RATE = 0.0005
 STOP_MARKET_RATE = 0.1
 PROFIT_MARKET_RATE=0.1
-SEED=38
+SEED=40
 
 LABEL = "future_rtz"
 MODEL_NAME = (
@@ -83,6 +83,7 @@ def dojob():
         seq_len=SEQ_LEN,
         pred_len=PRED_LEN,
         epochs=PER_EPOCHS,
+        seed=SEED,
         log=False
     )
     preData = data_np[-SEQ_LEN:]
@@ -148,6 +149,7 @@ def state3(restored, quant, close_price):
         else:
             return Decimal('0')
     else:
+        print(f"side is HOLD")
         # 3. 修复原代码兜底直接清仓
         # /加仓的 Bug：在区间内波动时，保持仓位不动
         return Decimal('0')
