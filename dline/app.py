@@ -137,6 +137,12 @@ def train_and_save(
     )
     model.eval()
     return model
+def set_seed(seed=38):
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
 def train_only(
     model=None,
     data=None,
@@ -145,6 +151,7 @@ def train_only(
     epochs=10,
     batch_size=32,
     lr=5e-5,
+    seed=38,
     log=True
 ):
     """
@@ -171,7 +178,7 @@ def train_only(
     num_features = data.shape[1]
     if len(data) < seq_len + pred_len:
         raise ValueError(f"训练数据长度不足，至少需要 {seq_len + pred_len} 条样本")
-
+    set_seed(seed)
     dataset = StockDataset(data, seq_len, pred_len)
     train_loader = DataLoader(dataset, batch_size=batch_size, shuffle=True)
     if model is None:
