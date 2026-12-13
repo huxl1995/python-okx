@@ -1,0 +1,104 @@
+# ==============================================================================
+# 量化交易与历史回测统一配置文件
+# 同时被实盘脚本 (run/run_realtime_zscore.py) 与历史回测脚本 (example/run_realtime_zscore.py) 读取
+# ==============================================================================
+
+[market]
+# 交易合约标的，例如 "BTCUSDT"、"ETHUSDT"
+symbol = "BTCUSDT"
+# K 线周期：支持 Binance 合约周期 "1m", "5m", "15m", "1h", "4h", "8h", "12h", "1d"
+interval = "12h"
+# 每次用于特征计算与模型训练的历史 K 线总条数（包含特征预热窗口与训练样本）
+# 建议 >= 600~800，避免小样本线性/深度学习模型过拟合
+limit = 800
+
+[model]
+# 策略模型模式：
+#   "return_ridge"   - 平稳对数收益率特征 + 闭式岭回归（推荐，确定性无随机波动、速度快）
+#   "return_dlinear" - 平稳对数收益率特征 + 通道独立 DLinear（增量微调）
+#   "zscore"         - 旧版滚动 Z-Score 归一化 + DLinear（兼容保留）
+strategy_mode = "return_ridge"
+# 模型输入时间步长度（使用过去 seq_len 根 K 线预测未来）
+seq_len = 30
+# 滚动标准化/波动率估计窗口长度（通常与 seq_len 保持一致）
+window_size = 30
+# 预测未来 K 线的根数（12h 周期下 pred_len=3 代表预测未来 36 小时）
+pred_len = 3
+# 岭回归 L2 正则化惩罚系数 alpha（仅 return_ridge 生效；越大越平滑抗噪）
+ridge_alpha = 10.0
+# 神经网络首次初始化训练轮数（仅 return_dlinear 生效）
+init_epochs = 40
+# 神经网络每周期增量训练轮数（return_dlinear / zscore 生效）
+per_epochs = 5
+# 神经网络学习率（仅 return_dlinear / zscore 生效）
+lr = 0.001
+# AdamW 优化器权重衰减系数（仅 return_dlinear 生效）
+weight_decay = 0.01
+# 随机种子（用于固定 PyTorch / NumPy / Python 随机数以保证可复现性）
+seed = 38
+
+[trading]
+# 固定下单模式下为每次名义下单金额（USDT）；启用凯利模式时作为初始本金（USDT）
+notional_usdt = "2000"
+# 合约下单数量最小步长精度（BTCUSDT 永续合约最小下单精度为 0.001）
+qty_step = "0.001"
+# 合约下单价格小数位精度（BTCUSDT 永续合约价格 tick 为 0.1，即 1 位小数）
+price_precision = 1
+# 信号死区阈值：仅当预期收益率绝对值超过该阈值时才开/平仓（0.008 = ±0.8%），用于过滤弱噪声信号
+signal_threshold = 0.008
+# 开仓后自动挂出的固定止损单距离比例（0.10 = 10% 尾部保护止损 STOP_MARKET）
+stop_market_rate = 0.10
+# 止盈比例（仅当 use_take_profit = true 时生效）
+take_profit_rate = 0.16
+# 是否在开仓时同时挂 TAKE_PROFIT_MARKET 止盈单（false = 仅靠模型信号平仓与止损保护）
+use_take_profit = false
+# 吃单手续费率（Binance USDT-M 合约默认单边万 5 = 0.0005）
+trade_fee_rate = 0.0005
+
+[kelly]
+# 是否启用凯利公式动态计算每次开仓金额（true = 启用，false = 使用固定 notional_usdt）
+use_kelly = true
+# 凯利公式计算模式：
+#   "trading" - k* = p/L - (1-p)/W，根据实际平均盈亏幅度计算占总权益名义仓位比例（推荐）
+#   "classic" - f* = p - (1-p)/b，经典二元赌局凯利比例（保守，低仓位占用）
+kelly_mode = "trading"
+# 分数凯利缩放系数（0.5 = 半凯利 Half-Kelly，可显著降低估计误差导致的回撤）
+kelly_fraction = 0.5
+# 凯利统计回顾最近 N 笔已平仓交易；<= 0 表示使用全部历史已平仓交易（更稳定，不易因连亏骤降）
+kelly_lookback = 0
+# 启用凯利计算所需的最小历史平仓样本数；样本不足时使用 kelly_default_fraction 预热
+kelly_min_trades = 10
+# 预热期（样本不足 kelly_min_trades）默认投入资金比例
+kelly_default_fraction = 0.5
+# 单次投入占总权益最小比例下限（防止阶段性连亏导致仓位归零而无法继续采样）
+kelly_min_fraction = 0.1
+# 单次投入占总权益最大比例上限（1.0 = 最多投入 100% 当前权益，不额外放大杠杆）
+kelly_max_fraction = 1.0
+# 实盘时是否从币安读取账户 totalMarginBalance 作为当前权益：
+#   false = 仅以 notional_usdt + 本策略记录的累计已实现盈亏作为权益（安全隔离账户其他资金）
+#   true  = 直接读取币安合约账户实时保证金余额
+use_live_balance = false
+
+[live]
+# 实盘模型检查点文件名标识
+label = "future_rtz"
+# 限价单发送后轮询交易所持仓变化的时间间隔（秒）
+order_poll_interval_sec = 10
+# 限价单轮询最大重试次数（12 * 10s = 最多等待 120 秒，超时未成交自动撤单）
+order_poll_max_retries = 12
+# 实盘每日定时调度执行时间列表（本地时间 UTC+8，对应币安 12h K 线 00:00/12:00 UTC 收盘后 1 分钟）
+schedule_times = ["08:01", "20:01"]
+
+[simulation]
+# 历史模拟默认数据源："csv"（本地离线历史 CSV）或 "api"（从币安 API 拉取）
+source = "csv"
+# 本地历史 K 线 CSV 路径（相对路径基于项目根目录解析）
+csv_path = "binanace/future/klines_12h_all.csv"
+# 历史回测输出 CSV 目录（相对路径基于项目根目录解析）
+output_dir = "example"
+# 回测输出文件名前缀标识
+label = "sim_rtz"
+# 是否保存回测结果 CSV（change_history / money / trade_history）
+save_csv = true
+# 是否打印每一根 K 线的详细回测日志（false 时仅在开平仓/止损发生时打印）
+verbose = false

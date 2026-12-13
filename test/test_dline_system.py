@@ -8,6 +8,7 @@ import pandas as pd
 import torch
 
 from dline.app import load_model, predict, save_model, train_only
+from dline.config import DEFAULT_CONFIG_PATH, load_strategy_config
 from dline.data_stand import (
     RETURN_FEATURE_COLUMNS,
     build_return_features,
@@ -410,6 +411,43 @@ class TestKellySizing(unittest.TestCase):
             )
             self.assertIsNone(fixed_est)
             self.assertEqual(fixed_notional, Decimal("2000"))
+
+
+class TestStrategyConfigLoader(unittest.TestCase):
+    def test_default_config_loads_and_matches_runner(self):
+        cfg = load_strategy_config(DEFAULT_CONFIG_PATH)
+        self.assertEqual(cfg.symbol, live_runner.SYMBOL)
+        self.assertEqual(cfg.interval, live_runner.INTERVAL)
+        self.assertEqual(cfg.strategy_mode, live_runner.STRATEGY_MODE)
+        self.assertEqual(cfg.notional_usdt, live_runner.NOTIONAL_USDT)
+        self.assertEqual(cfg.use_kelly, live_runner.USE_KELLY)
+        self.assertIsNone(cfg.kelly_lookback)
+        self.assertTrue(cfg.sim_csv_path.name == "klines_12h_all.csv")
+
+    def test_custom_toml_override_and_validation(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            custom_path = Path(tmpdir) / "custom.toml"
+            custom_path.write_text(
+                '[market]\nsymbol = "ETHUSDT"\ninterval = "4h"\nlimit = 200\n'
+                '[model]\nstrategy_mode = "return_ridge"\nseq_len = 20\nwindow_size = 20\npred_len = 3\n'
+                '[trading]\nnotional_usdt = "5000"\n'
+                '[kelly]\nuse_kelly = false\nkelly_lookback = 25\n'
+                '[live]\nschedule_times = ["00:01", "12:01"]\n',
+                encoding="utf-8",
+            )
+            cfg = load_strategy_config(custom_path)
+            self.assertEqual(cfg.symbol, "ETHUSDT")
+            self.assertEqual(cfg.interval, "4h")
+            self.assertEqual(cfg.limit, 200)
+            self.assertEqual(cfg.notional_usdt, Decimal("5000"))
+            self.assertFalse(cfg.use_kelly)
+            self.assertEqual(cfg.kelly_lookback, 25)
+            self.assertEqual(cfg.schedule_times, ("00:01", "12:01"))
+
+            bad_path = Path(tmpdir) / "bad.toml"
+            bad_path.write_text('[market]\nlimit = 10\n', encoding="utf-8")
+            with self.assertRaises(ValueError):
+                load_strategy_config(bad_path)
 
 
 if __name__ == "__main__":

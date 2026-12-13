@@ -33,6 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from binanace.future.future_klines import fetch_klines
 from dline.app import predict, set_seed, train_only
+from dline.config import DEFAULT_CONFIG_PATH, StrategyConfig, load_strategy_config
 from dline.data_stand import (
     RETURN_FEATURE_COLUMNS,
     build_return_features,
@@ -42,6 +43,7 @@ from dline.data_stand import (
 )
 from dline.kelly import kelly_order_notional
 from run.run_realtime_zscore import (
+    CFG,
     INIT_EPOCHS,
     INTERVAL,
     KELLY_DEFAULT_FRACTION,
@@ -67,6 +69,7 @@ from run.run_realtime_zscore import (
     STRATEGY_MODE,
     SYMBOL,
     TAKE_PROFIT_RATE,
+    TRADE_FEE_RATE,
     USE_KELLY,
     USE_TAKE_PROFIT,
     WEIGHT_DECAY,
@@ -75,11 +78,13 @@ from run.run_realtime_zscore import (
     state3,
 )
 
-# 仿真额外费率参数（Binance USDT-M 吃单标准费率）
-TRADE_FEE_RATE = 0.0005
-DEFAULT_CSV_PATH = ROOT / "binanace/future/klines_12h_all.csv"
-DEFAULT_OUTPUT_DIR = Path(__file__).resolve().parent
-LABEL = "sim_rtz"
+# 回测默认配置（均从 config/strategy.toml 的 [simulation] 与 [trading] 段读取）
+DEFAULT_SOURCE = CFG.sim_source                  # 默认数据源: "csv" | "api"
+DEFAULT_CSV_PATH = CFG.sim_csv_path              # 默认本地历史 K 线 CSV 路径
+DEFAULT_OUTPUT_DIR = CFG.sim_output_dir          # 回测结果输出目录
+LABEL = CFG.sim_label                            # 回测文件名前缀标识
+DEFAULT_SAVE_CSV = CFG.sim_save_csv              # 默认是否保存输出 CSV
+DEFAULT_VERBOSE = CFG.sim_verbose                # 默认是否逐 K 线打印日志
 
 
 def predict_from_window(
@@ -307,18 +312,25 @@ def compute_summary_metrics(
 
 def simBTC(
     *,
-    source: str = "csv",
+    source: str = DEFAULT_SOURCE,
     csv_path: Path | str = DEFAULT_CSV_PATH,
     start_date: str | None = None,
     end_date: str | None = None,
+    symbol: str = SYMBOL,
+    interval: str = INTERVAL,
     strategy_mode: str = STRATEGY_MODE,
     limit: int = LIMIT,
     seq_len: int = SEQ_LEN,
     window_size: int = WINDOW_SIZE,
     pred_len: int = PRED_LEN,
     ridge_alpha: float = RIDGE_ALPHA,
+    init_epochs: int = INIT_EPOCHS,
+    per_epochs: int = PER_EPOCHS,
+    lr: float = LR,
+    weight_decay: float = WEIGHT_DECAY,
     signal_threshold: float = SIGNAL_THRESHOLD,
     notional_usdt: Decimal = NOTIONAL_USDT,
+    qty_step: Decimal = QTY_STEP,
     use_kelly: bool = USE_KELLY,
     kelly_mode: str = KELLY_MODE,
     kelly_fraction: float = KELLY_FRACTION,
@@ -334,8 +346,9 @@ def simBTC(
     trade_fee_rate: float = TRADE_FEE_RATE,
     seed: int = SEED,
     output_dir: Path | str | None = DEFAULT_OUTPUT_DIR,
-    save_csv: bool = True,
-    verbose: bool = False,
+    label: str = LABEL,
+    save_csv: bool = DEFAULT_SAVE_CSV,
+    verbose: bool = DEFAULT_VERBOSE,
 ) -> dict:
     """按 run/run_realtime_zscore.py 完全一致的实盘规则在历史数据上回放仿真。"""
     set_seed(seed)
@@ -344,8 +357,8 @@ def simBTC(
     df, sim_start_idx = load_historical_klines(
         source=source,
         csv_path=csv_path,
-        symbol=SYMBOL,
-        interval=INTERVAL,
+        symbol=symbol,
+        interval=interval,
         limit=limit,
         start_date=start_date,
         end_date=end_date,
@@ -444,6 +457,10 @@ def simBTC(
             window_size=window_size,
             pred_len=pred_len,
             ridge_alpha=ridge_alpha,
+            init_epochs=init_epochs,
+            per_epochs=per_epochs,
+            lr=lr,
+            weight_decay=weight_decay,
             seed=seed,
         )
         current_equity = max(notional_usdt + clear_money + quant * current_close_dec, Decimal("0"))
@@ -472,6 +489,8 @@ def simBTC(
             threshold=signal_threshold,
             notional=bar_notional,
             signal_mode=signal_mode,
+            pred_len=pred_len,
+            qty_step=qty_step,
         )
 
         # 3. 模拟 execute_trade_plan 下单与条件单维护
@@ -560,7 +579,7 @@ def simBTC(
         out_dir = Path(output_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
         kelly_tag = f"kelly_{kelly_mode}" if use_kelly else "fixed"
-        prefix = f"{limit}_{seed}_{INTERVAL}_{seq_len}_{pred_len}_{strategy_mode}_{kelly_tag}_{trade_fee_rate}_{LABEL}"
+        prefix = f"{limit}_{seed}_{interval}_{seq_len}_{pred_len}_{strategy_mode}_{kelly_tag}_{trade_fee_rate}_{label}"
         control_df.to_csv(out_dir / f"{prefix}_change_history.csv", index=False)
         money_df.to_csv(out_dir / f"{prefix}_money.csv", index=False)
         trade_df.to_csv(out_dir / f"{prefix}_trade_history.csv", index=False)
@@ -592,42 +611,68 @@ def simBTC(
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="与 run/run_realtime_zscore.py 同策略的历史回测模拟")
-    parser.add_argument("--source", choices=["csv", "api"], default="csv", help="数据源: csv(默认本地历史) 或 api")
-    parser.add_argument("--csv", default=str(DEFAULT_CSV_PATH), help="本地历史 K 线 CSV 路径")
+    parser = argparse.ArgumentParser(description="与 run/run_realtime_zscore.py 同策略的历史回测模拟（默认参数读取自 config/strategy.toml）")
+    parser.add_argument("--config", default=str(DEFAULT_CONFIG_PATH), help="TOML 配置文件路径")
+    parser.add_argument("--source", choices=["csv", "api"], default=None, help="覆盖配置文件中的数据源")
+    parser.add_argument("--csv", default=None, help="覆盖配置文件中的本地历史 K 线 CSV 路径")
     parser.add_argument("--start", default=None, help="模拟开始时间，例如 '2026-01-20 00:00:00'")
     parser.add_argument("--end", default=None, help="模拟结束时间，例如 '2026-12-13 00:00:00'")
-    parser.add_argument("--mode", choices=["return_ridge", "return_dlinear", "zscore"], default=STRATEGY_MODE)
-    parser.add_argument("--limit", type=int, default=LIMIT)
-    parser.add_argument("--threshold", type=float, default=SIGNAL_THRESHOLD)
-    parser.add_argument("--notional", type=str, default=str(NOTIONAL_USDT), help="初始本金（固定模式下为每笔名义金额）")
+    parser.add_argument("--mode", choices=["return_ridge", "return_dlinear", "zscore"], default=None)
+    parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument("--threshold", type=float, default=None)
+    parser.add_argument("--notional", type=str, default=None, help="初始本金（固定模式下为每笔名义金额）")
     parser.add_argument("--no-kelly", action="store_true", help="禁用凯利公式，使用固定 --notional 下单")
-    parser.add_argument("--kelly-mode", choices=["trading", "classic"], default=KELLY_MODE)
-    parser.add_argument("--kelly-fraction", type=float, default=KELLY_FRACTION, help="凯利缩放系数（0.5 为半凯利）")
-    parser.add_argument("--kelly-lookback", type=int, default=KELLY_LOOKBACK, help="凯利统计滚动平仓样本数（<=0 表示全样本）")
-    parser.add_argument("--kelly-max", type=float, default=KELLY_MAX_FRACTION, help="单次投入占总权益最大比例")
-    parser.add_argument("--stop-loss", type=float, default=STOP_MARKET_RATE)
-    parser.add_argument("--use-tp", action="store_true", default=USE_TAKE_PROFIT)
+    parser.add_argument("--kelly-mode", choices=["trading", "classic"], default=None)
+    parser.add_argument("--kelly-fraction", type=float, default=None, help="凯利缩放系数（0.5 为半凯利）")
+    parser.add_argument("--kelly-lookback", type=int, default=None, help="凯利统计滚动平仓样本数（<=0 表示全样本）")
+    parser.add_argument("--kelly-max", type=float, default=None, help="单次投入占总权益最大比例")
+    parser.add_argument("--stop-loss", type=float, default=None)
+    parser.add_argument("--use-tp", action="store_true", default=None)
     parser.add_argument("--no-save", action="store_true", help="不写输出 CSV 文件")
-    parser.add_argument("--verbose", action="store_true", help="打印每根 K 线详细日志")
+    parser.add_argument("--verbose", action="store_true", default=None, help="打印每根 K 线详细日志")
     args = parser.parse_args()
 
+    runtime_cfg = load_strategy_config(args.config)
+    kelly_lookback = runtime_cfg.kelly_lookback
+    if args.kelly_lookback is not None:
+        kelly_lookback = args.kelly_lookback if args.kelly_lookback > 0 else None
+
     simBTC(
-        source=args.source,
-        csv_path=args.csv,
+        source=args.source or runtime_cfg.sim_source,
+        csv_path=args.csv or runtime_cfg.sim_csv_path,
         start_date=args.start,
         end_date=args.end,
-        strategy_mode=args.mode,
-        limit=args.limit,
-        signal_threshold=args.threshold,
-        notional_usdt=Decimal(args.notional),
-        use_kelly=USE_KELLY and (not args.no_kelly),
-        kelly_mode=args.kelly_mode,
-        kelly_fraction=args.kelly_fraction,
-        kelly_lookback=args.kelly_lookback if args.kelly_lookback and args.kelly_lookback > 0 else None,
-        kelly_max_fraction=args.kelly_max,
-        stop_market_rate=args.stop_loss,
-        use_take_profit=args.use_tp,
-        save_csv=not args.no_save,
-        verbose=args.verbose,
+        symbol=runtime_cfg.symbol,
+        interval=runtime_cfg.interval,
+        strategy_mode=args.mode or runtime_cfg.strategy_mode,
+        limit=args.limit if args.limit is not None else runtime_cfg.limit,
+        seq_len=runtime_cfg.seq_len,
+        window_size=runtime_cfg.window_size,
+        pred_len=runtime_cfg.pred_len,
+        ridge_alpha=runtime_cfg.ridge_alpha,
+        init_epochs=runtime_cfg.init_epochs,
+        per_epochs=runtime_cfg.per_epochs,
+        lr=runtime_cfg.lr,
+        weight_decay=runtime_cfg.weight_decay,
+        signal_threshold=args.threshold if args.threshold is not None else runtime_cfg.signal_threshold,
+        notional_usdt=Decimal(args.notional) if args.notional is not None else runtime_cfg.notional_usdt,
+        qty_step=runtime_cfg.qty_step,
+        use_kelly=False if args.no_kelly else runtime_cfg.use_kelly,
+        kelly_mode=args.kelly_mode or runtime_cfg.kelly_mode,
+        kelly_fraction=args.kelly_fraction if args.kelly_fraction is not None else runtime_cfg.kelly_fraction,
+        kelly_lookback=kelly_lookback,
+        kelly_min_trades=runtime_cfg.kelly_min_trades,
+        kelly_default_fraction=runtime_cfg.kelly_default_fraction,
+        kelly_min_fraction=runtime_cfg.kelly_min_fraction,
+        kelly_max_fraction=args.kelly_max if args.kelly_max is not None else runtime_cfg.kelly_max_fraction,
+        stop_market_rate=args.stop_loss if args.stop_loss is not None else runtime_cfg.stop_market_rate,
+        take_profit_rate=runtime_cfg.take_profit_rate,
+        use_take_profit=runtime_cfg.use_take_profit if args.use_tp is None else args.use_tp,
+        price_precision=runtime_cfg.price_precision,
+        trade_fee_rate=runtime_cfg.trade_fee_rate,
+        seed=runtime_cfg.seed,
+        output_dir=runtime_cfg.sim_output_dir,
+        label=runtime_cfg.sim_label,
+        save_csv=False if args.no_save else runtime_cfg.sim_save_csv,
+        verbose=runtime_cfg.sim_verbose if args.verbose is None else args.verbose,
     )

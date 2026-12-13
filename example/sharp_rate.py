@@ -44,9 +44,9 @@ if __name__ == "__main__":
     parser.add_argument(
         "file",
         nargs="?",
-        default="180_38_12h_100_15_30_3_0.0005_not_reuse_future_rtz_money.csv",
+        default="800_38_12h_30_3_zscore_0.0005_sim_rtz_money.csv",
         help="money CSV 文件路径",
     )
-    parser.add_argument("--capital", type=float, default=100000.0, help="初始本金")
+    parser.add_argument("--capital", type=float, default=2000, help="初始本金")
     args = parser.parse_args()
     analyze_equity_csv(args.file, initial_capital=args.capital)
