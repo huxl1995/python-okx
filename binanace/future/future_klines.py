@@ -2,7 +2,8 @@ import logging
 import os
 from time import sleep
 from typing import Optional
-from datetime import datetime,timedelta
+from datetime import datetime, timedelta, timezone
+import time
 
 import pandas as pd
 
@@ -78,7 +79,7 @@ def fetch_klines(
             df[col] = pd.to_numeric(df[col], errors="coerce")
 
         if only_closed and len(df) > 0:
-            now_ms = int(datetime.utcnow().timestamp() * 1000)
+            now_ms = int(time.time() * 1000)
             df = df[df["close_time"] <= now_ms]
 
         return df[["date", "open", "high", "low", "close", "volume"]].reset_index(drop=True)

@@ -350,7 +350,7 @@ def dojob(dry_run: bool = False):
         symbol=SYMBOL,
         interval=INTERVAL,
         limit=LIMIT,
-        end_time=int(datetime.utcnow().timestamp()) * 1000,
+        end_time=int(time.time() * 1000),
         only_closed=True,
     )
     if len(kline_df) < WINDOW_SIZE + SEQ_LEN + PRED_LEN:
