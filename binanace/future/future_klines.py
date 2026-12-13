@@ -97,11 +97,13 @@ def klines(
 
 
 if __name__ == "__main__":
-    end_time=datetime(2026,12,4,23,0,0)
+    end_time=datetime(2026,12,13,12,0,0)
     dataframe=pd.DataFrame()
-    data = fetch_klines(interval="12h",end_time=int((end_time).timestamp()) * 1000)
+    data = fetch_klines(interval="12h",end_time=int((end_time).timestamp()) * 1000,limit=1500)
     dataframe=pd.concat([dataframe,data],ignore_index=True)
-    end_time = end_time + timedelta(days=30)
-    dataframe.to_csv("klines_24h.csv")
+    end_time = end_time - timedelta(days=750)
+    data = fetch_klines(interval="12h",end_time=int((end_time).timestamp()) * 1000,limit=1500)
+    dataframe=pd.concat([data,dataframe],ignore_index=True)
+    dataframe.to_csv("klines_24h1.csv")
     sleep(1)
     logging.info("klines sample:\n%s", dataframe.tail())

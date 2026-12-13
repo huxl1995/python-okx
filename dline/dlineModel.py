@@ -128,6 +128,47 @@ class ChannelSpecificDLinear(nn.Module):
         return x_out
 
 
+class RidgeLinearModel(nn.Module):
+    """
+    闭式岭回归线性时序模型：
+    - 将输入窗口 [Batch, Seq_Len, Features] 展平后直接求解带 L2 正则的闭式最优解；
+    - 消除小批量 SGD 随机洗牌方差（不同随机种子结果完全确定）；
+    - 允许 OHLC 与成交量特征充分交叉，在平稳对数收益率空间避免滚动迭代不收敛问题。
+    """
+
+    def __init__(self, seq_len, pred_len, num_features, alpha=10.0):
+        super().__init__()
+        self.seq_len = seq_len
+        self.pred_len = pred_len
+        self.num_features = num_features
+        self.alpha = float(alpha)
+        self.linear = nn.Linear(seq_len * num_features, pred_len * num_features)
+        nn.init.zeros_(self.linear.weight)
+        nn.init.zeros_(self.linear.bias)
+
+    @torch.no_grad()
+    def fit_closed_form(self, x_all: torch.Tensor, y_all: torch.Tensor):
+        # x_all: [N, L, F], y_all: [N, P, F]
+        n = x_all.shape[0]
+        x_flat = x_all.reshape(n, -1).to(torch.float64)
+        y_flat = y_all.reshape(n, -1).to(torch.float64)
+
+        ones = torch.ones((n, 1), dtype=torch.float64, device=x_flat.device)
+        xb = torch.cat([x_flat, ones], dim=1)
+        xtx = xb.T @ xb
+        reg = torch.eye(xtx.shape[0], dtype=torch.float64, device=xtx.device) * self.alpha
+        reg[-1, -1] = 0.0  # 不惩罚截距项
+        wb = torch.linalg.solve(xtx + reg, xb.T @ y_flat)  # [L*F + 1, P*F]
+
+        self.linear.weight.copy_(wb[:-1].T.to(self.linear.weight.dtype))
+        self.linear.bias.copy_(wb[-1].to(self.linear.bias.dtype))
+
+    def forward(self, x):
+        b = x.shape[0]
+        out = self.linear(x.reshape(b, -1))
+        return out.reshape(b, self.pred_len, self.num_features)
+
+
 class StockDataset(Dataset):
     def __init__(self, data, seq_len, pred_len):
         """

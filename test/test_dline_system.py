@@ -14,7 +14,7 @@ from dline.data_stand import (
     restore_return_predictions,
     stand_features,
 )
-from dline.dlineModel import ChannelSpecificDLinear
+from dline.dlineModel import ChannelSpecificDLinear, RidgeLinearModel
 from dline.stand import CSNStand, Type
 from example.backtest_walkforward import BacktestConfig, run_single_backtest
 from run.run_realtime_zscore import execute_trade_plan, state3, symmetric_order_qty
@@ -112,6 +112,28 @@ class TestChannelModel(unittest.TestCase):
             loaded = load_model(str(ckpt))
             pred_after = predict(data[-20:], loaded)
             np.testing.assert_allclose(pred_before, pred_after, rtol=1e-6, atol=1e-6)
+
+    def test_ridge_linear_deterministic_and_roundtrip(self):
+        df = build_return_features(_make_sample_klines(120), vol_window=30)
+        data = df[RETURN_FEATURE_COLUMNS].to_numpy(dtype=np.float64)
+        m1 = train_only(
+            data=data, seq_len=20, pred_len=3, seed=37, log=False,
+            model_type="ridge_linear", alpha=10.0,
+        )
+        m2 = train_only(
+            data=data, seq_len=20, pred_len=3, seed=99, log=False,
+            model_type="ridge_linear", alpha=10.0,
+        )
+        self.assertIsInstance(m1, RidgeLinearModel)
+        p1 = predict(data[-20:], m1)
+        p2 = predict(data[-20:], m2)
+        np.testing.assert_allclose(p1, p2, rtol=1e-7, atol=1e-7)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ckpt = Path(tmpdir) / "ridge_model.pt"
+            save_model(m1, str(ckpt), model_type="ridge_linear", model_kwargs={"alpha": 10.0})
+            loaded = load_model(str(ckpt))
+            np.testing.assert_allclose(p1, predict(data[-20:], loaded), rtol=1e-6, atol=1e-6)
 
 
 class TestLiveTradingSafety(unittest.TestCase):

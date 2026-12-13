@@ -9,12 +9,19 @@ from torch.utils.data import DataLoader
 
 from binanace.future.future_klines import fetch_klines
 from dline.data_stand import stand_features, restore_predictions_included_self
-from dline.dlineModel import ChannelSpecificDLinear, DLinearForStock, StockDataset
+from dline.dlineModel import ChannelSpecificDLinear, DLinearForStock, RidgeLinearModel, StockDataset
 
 
 def _build_model(model_type="dlinear", seq_len=30, pred_len=5, num_features=4, **model_kwargs):
     if model_type == "channel_dlinear":
         return ChannelSpecificDLinear(
+            seq_len=seq_len,
+            pred_len=pred_len,
+            num_features=num_features,
+            **model_kwargs,
+        )
+    if model_type == "ridge_linear":
+        return RidgeLinearModel(
             seq_len=seq_len,
             pred_len=pred_len,
             num_features=num_features,
@@ -207,6 +214,15 @@ def train_only(
     idx = torch.arange(num_samples).unsqueeze(1)
     x_all = data_tensor[idx + torch.arange(seq_len).unsqueeze(0)]
     y_all = data_tensor[idx + seq_len + torch.arange(pred_len).unsqueeze(0)]
+
+    if isinstance(model, RidgeLinearModel) or model_type == "ridge_linear":
+        model.fit_closed_form(x_all, y_all)
+        if log:
+            with torch.no_grad():
+                loss = nn.MSELoss()(model(x_all), y_all).item()
+            print(f"Ridge closed-form fit complete, MSE: {loss:.6f}")
+        model.eval()
+        return model
 
     criterion = nn.HuberLoss(delta=0.05) if loss_type == "huber" else nn.MSELoss()
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)

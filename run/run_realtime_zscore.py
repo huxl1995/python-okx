@@ -54,8 +54,8 @@ logger = logging.getLogger(__name__)
 # ---------- 参数配置 ----------
 SYMBOL = "BTCUSDT"
 INTERVAL = "12h"
-STRATEGY_MODE = "return_dlinear"  # 可选: "return_dlinear" | "zscore"
-LIMIT = 400                       # 拉取足够样本避免小样本过拟合
+STRATEGY_MODE = "return_ridge"    # 可选: "return_ridge" (推荐, 确定性闭式解) | "return_dlinear" | "zscore"
+LIMIT = 800                       # 拉取足够样本避免小样本过拟合
 SEQ_LEN = 30
 WINDOW_SIZE = SEQ_LEN
 PRED_LEN = 3
@@ -63,11 +63,12 @@ INIT_EPOCHS = 40
 PER_EPOCHS = 5
 LR = 1e-3
 WEIGHT_DECAY = 1e-2
+RIDGE_ALPHA = 10.0
 NOTIONAL_USDT = Decimal("2000")
 QTY_STEP = Decimal("0.001")
 PRICE_PRECISION = 1               # BTCUSDT 期货 tick 精度为 0.1
-SIGNAL_THRESHOLD = 0.006          # 死区阈值，过滤微弱噪声信号
-STOP_MARKET_RATE = 0.15           # 宽尾部保护止损（Testnet 插针较宽，实盘建议 >=10%~15% 或按需调整）
+SIGNAL_THRESHOLD = 0.008          # 死区阈值，过滤微弱噪声信号
+STOP_MARKET_RATE = 0.10           # 尾部保护止损 10%
 TAKE_PROFIT_RATE = 0.16
 USE_TAKE_PROFIT = False           # 默认仅挂止损单；如需同时挂止盈可设为 True
 ORDER_POLL_INTERVAL_SEC = 10
@@ -266,6 +267,28 @@ def execute_trade_plan(
 
 def _train_and_predict(kline_df):
     current_close = float(kline_df["close"].to_numpy()[-1])
+    if STRATEGY_MODE == "return_ridge":
+        feat_df = build_return_features(kline_df, vol_window=WINDOW_SIZE, include_time=False)
+        data_np = feat_df[RETURN_FEATURE_COLUMNS].to_numpy(dtype=np.float64)
+        model = train_only(
+            data=data_np,
+            seq_len=SEQ_LEN,
+            pred_len=PRED_LEN,
+            seed=SEED,
+            log=True,
+            model_type="ridge_linear",
+            alpha=RIDGE_ALPHA,
+        )
+        save_model(
+            model,
+            str(MODEL_PATH),
+            model_type="ridge_linear",
+            model_kwargs={"alpha": RIDGE_ALPHA},
+        )
+        scaled_pred = predict(data_np[-SEQ_LEN:], model)
+        restored = restore_return_predictions(scaled_pred, current_close, close_feat_idx=3)
+        return restored, current_close
+
     if STRATEGY_MODE == "return_dlinear":
         feat_df = build_return_features(kline_df, vol_window=WINDOW_SIZE, include_time=False)
         data_np = feat_df[RETURN_FEATURE_COLUMNS].to_numpy(dtype=np.float64)
@@ -336,7 +359,7 @@ def dojob(dry_run: bool = False):
 
     restored, current_close = _train_and_predict(kline_df)
     quant = Decimal(str(get_position_amt(SYMBOL)))
-    mode = "horizon" if STRATEGY_MODE == "return_dlinear" else "minmax"
+    mode = "horizon" if STRATEGY_MODE in ("return_ridge", "return_dlinear") else "minmax"
     change_quant = state3(restored, quant, current_close, signal_mode=mode)
 
     return execute_trade_plan(

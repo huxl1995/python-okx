@@ -45,16 +45,18 @@ PRICE_KEYS = {"open": 0, "high": 1, "low": 2, "close": 3}
 
 @dataclass
 class BacktestConfig:
-    mode: str = "return_dlinear"  # baseline_zscore | return_dlinear | return_dlinear_reuse
+    mode: str = "return_ridge"  # baseline_zscore | return_ridge | return_dlinear | return_dlinear_reuse
     csv_path: str = str(ROOT / "binanace/future/klines_12h_all.csv")
-    limit: int = 400
+    limit: int = 800
     seq_len: int = 30
     pred_len: int = 3
     vol_window: int = 30
     init_epochs: int = 40
     per_epochs: int = 10
+    batch_size: int = 32
     lr: float = 1e-3
-    weight_decay: float = 1e-4
+    weight_decay: float = 1e-2
+    ridge_alpha: float = 10.0
     loss_type: str = "huber"
     notional: float = 100000.0
     fee_rate: float = 0.0005
@@ -203,24 +205,36 @@ def run_single_backtest(df: pd.DataFrame, cfg: BacktestConfig) -> dict:
             data_np = feat_df[RETURN_FEATURE_COLUMNS].to_numpy(dtype=np.float64)
             should_train = (model is None) or ((idx - start_bar) % cfg.retrain_every == 0)
             if should_train:
-                is_init = model is None
-                reuse = cfg.mode == "return_dlinear_reuse"
-                epochs = cfg.init_epochs if (is_init or not reuse) else cfg.per_epochs
-                model = train_only(
-                    model=model if reuse else None,
-                    data=data_np,
-                    seq_len=cfg.seq_len,
-                    pred_len=cfg.pred_len,
-                    epochs=epochs,
-                    lr=cfg.lr,
-                    seed=cfg.seed,
-                    log=False,
-                    model_type="channel_dlinear",
-                    weight_decay=cfg.weight_decay,
-                    loss_type=cfg.loss_type,
-                    use_nlinear=False,
-                    cross_channel=True,
-                )
+                if cfg.mode == "return_ridge":
+                    model = train_only(
+                        data=data_np,
+                        seq_len=cfg.seq_len,
+                        pred_len=cfg.pred_len,
+                        seed=cfg.seed,
+                        log=False,
+                        model_type="ridge_linear",
+                        alpha=cfg.ridge_alpha,
+                    )
+                else:
+                    is_init = model is None
+                    reuse = cfg.mode == "return_dlinear_reuse"
+                    epochs = cfg.init_epochs if (is_init or not reuse) else cfg.per_epochs
+                    model = train_only(
+                        model=model if reuse else None,
+                        data=data_np,
+                        seq_len=cfg.seq_len,
+                        pred_len=cfg.pred_len,
+                        epochs=epochs,
+                        batch_size=cfg.batch_size,
+                        lr=cfg.lr,
+                        seed=cfg.seed,
+                        log=False,
+                        model_type="channel_dlinear",
+                        weight_decay=cfg.weight_decay,
+                        loss_type=cfg.loss_type,
+                        use_nlinear=False,
+                        cross_channel=True,
+                    )
             scaled_pred = predict(data_np[-cfg.seq_len :], model)
             restored = restore_return_predictions(scaled_pred, bar_close, close_feat_idx=3)
             pred_closes = restored["close"]
@@ -326,51 +340,45 @@ def evaluate_suite(csv_path: str, seeds: list[int]):
                 use_sl_tp=False,
                 slippage_rate=0.0,
                 signal_threshold=0.0,
-                start_bar=400,
+                start_bar=800,
             ),
         ),
         (
-            "return_dlinear (收益率+通道独立+零初始化+死区, 含滑点手续费)",
+            "return_ridge (收益率+闭式岭回归+零随机方差+死区0.008, 含滑点手续费)",
             BacktestConfig(
-                mode="return_dlinear",
+                mode="return_ridge",
                 csv_path=csv_path,
-                limit=400,
+                limit=800,
                 seq_len=30,
                 pred_len=3,
                 vol_window=30,
-                init_epochs=40,
-                per_epochs=40,
-                lr=1e-3,
-                weight_decay=1e-2,
-                loss_type="huber",
+                ridge_alpha=10.0,
                 use_sl_tp=False,
                 slippage_rate=0.0002,
-                signal_threshold=0.006,
-                signal_mode="horizon",
-                retrain_every=10,
-                start_bar=400,
-            ),
-        ),
-        (
-            "return_dlinear_reuse (收益率+通道独立+增量微调, 含滑点手续费)",
-            BacktestConfig(
-                mode="return_dlinear_reuse",
-                csv_path=csv_path,
-                limit=400,
-                seq_len=30,
-                pred_len=3,
-                vol_window=30,
-                init_epochs=40,
-                per_epochs=5,
-                lr=5e-4,
-                weight_decay=1e-2,
-                loss_type="huber",
-                use_sl_tp=False,
-                slippage_rate=0.0002,
-                signal_threshold=0.006,
+                signal_threshold=0.008,
                 signal_mode="horizon",
                 retrain_every=1,
-                start_bar=400,
+                start_bar=800,
+            ),
+        ),
+        (
+            "return_ridge_sl (收益率+闭式岭回归+死区0.008+止损10%, 含滑点手续费)",
+            BacktestConfig(
+                mode="return_ridge",
+                csv_path=csv_path,
+                limit=800,
+                seq_len=30,
+                pred_len=3,
+                vol_window=30,
+                ridge_alpha=10.0,
+                use_sl_tp=True,
+                stop_loss_rate=0.10,
+                take_profit_rate=1.0,
+                slippage_rate=0.0002,
+                signal_threshold=0.008,
+                signal_mode="horizon",
+                retrain_every=1,
+                start_bar=800,
             ),
         ),
     ]
