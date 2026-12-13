@@ -28,7 +28,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(DLINE_DIR))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from binanace.future.account import get_position_amt
+from binanace.future.account import get_margin_balance, get_position_amt
 from binanace.future.future_klines import fetch_klines
 from binanace.future.trade import (
     cancel_all_algo_open_orders,
@@ -43,6 +43,13 @@ from dline.data_stand import (
     restore_predictions_included_self,
     restore_return_predictions,
     stand_features,
+)
+from dline.kelly import (
+    append_kelly_trade,
+    kelly_order_notional,
+    load_kelly_history,
+    load_open_position_state,
+    save_open_position_state,
 )
 
 logging.basicConfig(
@@ -71,6 +78,21 @@ SIGNAL_THRESHOLD = 0.008          # 死区阈值，过滤微弱噪声信号
 STOP_MARKET_RATE = 0.10           # 尾部保护止损 10%
 TAKE_PROFIT_RATE = 0.16
 USE_TAKE_PROFIT = False           # 默认仅挂止损单；如需同时挂止盈可设为 True
+TRADE_FEE_RATE = 0.0005
+
+# ---------- 凯利公式仓位管理配置 ----------
+USE_KELLY = True                  # 是否启用凯利公式动态计算每次开仓金额
+KELLY_MODE = "trading"            # "trading": k*=p/L-(1-p)/W (推荐) | "classic": f*=p-(1-p)/b
+KELLY_FRACTION = 0.5              # 半凯利系数（0.5 = Half-Kelly，降低波动与估计误差风险）
+KELLY_LOOKBACK = None             # 统计最近 N 笔已平仓交易（None 表示全样本，避免小窗口骤降仓位）
+KELLY_MIN_TRADES = 10             # 样本不足该笔数时使用 KELLY_DEFAULT_FRACTION 预热
+KELLY_DEFAULT_FRACTION = 0.5
+KELLY_MIN_FRACTION = 0.1
+KELLY_MAX_FRACTION = 1.0          # 最大名义仓位占权益比例上限（1.0 = 不超 1 倍权益）
+KELLY_USE_LIVE_BALANCE = False    # True 时从币安读取真实 totalMarginBalance，False 时以 NOTIONAL_USDT + 累计实现盈亏跟踪权益
+KELLY_HISTORY_PATH = Path(__file__).parent / f"{SYMBOL}_{INTERVAL}_{STRATEGY_MODE}_kelly_trades.csv"
+KELLY_STATE_PATH = Path(__file__).parent / f"{SYMBOL}_{INTERVAL}_{STRATEGY_MODE}_open_state.json"
+
 ORDER_POLL_INTERVAL_SEC = 10
 ORDER_POLL_MAX_RETRIES = 12       # 最多等待 120s 确认限价单成交
 SEED = 38
@@ -238,7 +260,12 @@ def execute_trade_plan(
     # 4. 平仓场景：确认已平仓则直接结束，绝不挂反向止损单
     if is_closing or actual_quant == 0:
         logger.info("Position closed (prev=%s -> now=%s). Skipping stop order.", quant, actual_quant)
-        return {"action": "CLOSED", "actual_quant": actual_quant, "stop_placed": False}
+        return {
+            "action": "CLOSED",
+            "actual_quant": actual_quant,
+            "stop_placed": False,
+            "order_price": order_price,
+        }
 
     # 5. 开仓场景：按实际持仓方向挂 STOP_MARKET 保护单
     if actual_quant > 0:
@@ -262,7 +289,13 @@ def execute_trade_plan(
         stop_side,
         stop_price,
     )
-    return {"action": "OPENED", "actual_quant": actual_quant, "stop_placed": True, "stop_price": stop_price}
+    return {
+        "action": "OPENED",
+        "actual_quant": actual_quant,
+        "stop_placed": True,
+        "stop_price": stop_price,
+        "order_price": order_price,
+    }
 
 
 def _train_and_predict(kline_df):
@@ -345,7 +378,100 @@ def _train_and_predict(kline_df):
     return restored, current_close
 
 
-def dojob(dry_run: bool = False):
+def _record_closed_trade(
+    open_state: dict,
+    exit_price: float,
+    bar_date: str,
+    reason: str,
+    history_path: Path = KELLY_HISTORY_PATH,
+    fee_rate: float = TRADE_FEE_RATE,
+):
+    qty = abs(float(open_state["signed_qty"]))
+    signed_qty = float(open_state["signed_qty"])
+    entry_price = float(open_state["entry_price"])
+    if qty <= 0 or entry_price <= 0:
+        return None
+    gross_profit = (exit_price - entry_price) * signed_qty
+    fee = qty * (entry_price + exit_price) * fee_rate
+    net_profit = gross_profit - fee
+    return_pct = net_profit / (qty * entry_price)
+    record = {
+        "date": str(bar_date),
+        "side": "LONG" if signed_qty > 0 else "SHORT",
+        "qty": qty,
+        "entry_price": entry_price,
+        "exit_price": exit_price,
+        "gross_profit": gross_profit,
+        "profit": net_profit,
+        "return_pct": return_pct,
+        "reason": reason,
+    }
+    append_kelly_trade(history_path, record)
+    return record
+
+
+def resolve_order_notional(
+    *,
+    use_kelly: bool = USE_KELLY,
+    kelly_mode: str = KELLY_MODE,
+    kelly_fraction: float = KELLY_FRACTION,
+    kelly_lookback: int | None = KELLY_LOOKBACK,
+    kelly_min_trades: int = KELLY_MIN_TRADES,
+    kelly_default_fraction: float = KELLY_DEFAULT_FRACTION,
+    kelly_min_fraction: float = KELLY_MIN_FRACTION,
+    kelly_max_fraction: float = KELLY_MAX_FRACTION,
+    use_live_balance: bool = KELLY_USE_LIVE_BALANCE,
+    base_capital: Decimal = NOTIONAL_USDT,
+    history_path: Path = KELLY_HISTORY_PATH,
+    dry_run: bool = False,
+    balance_fn=get_margin_balance,
+) -> tuple[Decimal, object]:
+    """计算本次下单名义金额（启用凯利公式时根据历史已平仓收益率和当前权益动态调整）。"""
+    if not use_kelly:
+        return base_capital, None
+
+    history_df = load_kelly_history(history_path)
+    realized_pnl = float(history_df["profit"].sum()) if not history_df.empty else 0.0
+    equity = max(float(base_capital) + realized_pnl, 0.0)
+
+    if use_live_balance and not dry_run:
+        live_bal = balance_fn("USDT")
+        if live_bal is not None and live_bal > 0:
+            equity = live_bal
+
+    trade_returns = history_df["return_pct"].tolist() if not history_df.empty else []
+    order_notional, est = kelly_order_notional(
+        equity,
+        trade_returns,
+        mode=kelly_mode,
+        kelly_fraction=kelly_fraction,
+        min_trades=kelly_min_trades,
+        lookback=kelly_lookback,
+        default_fraction=kelly_default_fraction,
+        min_fraction=kelly_min_fraction,
+        max_fraction=kelly_max_fraction,
+    )
+    logger.info(
+        "[KELLY] mode=%s equity=%.2f samples=%d fallback=%s win=%.2f%% b=%.2f raw_k=%.4f applied=%.2f%% -> notional=%s",
+        est.mode,
+        equity,
+        est.sample_count,
+        est.used_fallback,
+        est.win_rate * 100,
+        est.payoff_ratio,
+        est.raw_kelly,
+        est.fraction * 100,
+        order_notional,
+    )
+    return order_notional, est
+
+
+def dojob(
+    dry_run: bool = False,
+    use_kelly: bool = USE_KELLY,
+    kelly_mode: str = KELLY_MODE,
+    use_live_balance: bool = KELLY_USE_LIVE_BALANCE,
+):
     kline_df = fetch_klines(
         symbol=SYMBOL,
         interval=INTERVAL,
@@ -359,10 +485,33 @@ def dojob(dry_run: bool = False):
 
     restored, current_close = _train_and_predict(kline_df)
     quant = Decimal(str(get_position_amt(SYMBOL)))
-    mode = "horizon" if STRATEGY_MODE in ("return_ridge", "return_dlinear") else "minmax"
-    change_quant = state3(restored, quant, current_close, signal_mode=mode)
+    bar_date = str(kline_df["date"].iloc[-1])
 
-    return execute_trade_plan(
+    # 若盘中已被 STOP_MARKET 或人工平仓，同步补录至凯利历史并清除持仓状态
+    if use_kelly and not dry_run:
+        open_state = load_open_position_state(KELLY_STATE_PATH)
+        if open_state is not None and quant == 0:
+            est_exit = float(open_state.get("stop_price") or current_close)
+            _record_closed_trade(open_state, est_exit, bar_date, reason="INTRABAR_CLOSE")
+            save_open_position_state(KELLY_STATE_PATH, None)
+
+    order_notional, _ = resolve_order_notional(
+        use_kelly=use_kelly,
+        kelly_mode=kelly_mode,
+        use_live_balance=use_live_balance,
+        dry_run=dry_run,
+    )
+
+    mode = "horizon" if STRATEGY_MODE in ("return_ridge", "return_dlinear") else "minmax"
+    change_quant = state3(
+        restored,
+        quant,
+        current_close,
+        notional=order_notional,
+        signal_mode=mode,
+    )
+
+    plan_res = execute_trade_plan(
         symbol=SYMBOL,
         quant=quant,
         change_quant=change_quant,
@@ -370,20 +519,74 @@ def dojob(dry_run: bool = False):
         dry_run=dry_run,
     )
 
+    if use_kelly and not dry_run and plan_res:
+        action = plan_res.get("action")
+        if action == "CLOSED":
+            open_state = load_open_position_state(KELLY_STATE_PATH)
+            if open_state is not None:
+                _record_closed_trade(
+                    open_state,
+                    float(plan_res.get("order_price", current_close)),
+                    bar_date,
+                    reason="SIGNAL",
+                )
+            save_open_position_state(KELLY_STATE_PATH, None)
+        elif action == "OPENED":
+            actual_q = float(plan_res["actual_quant"])
+            save_open_position_state(
+                KELLY_STATE_PATH,
+                {
+                    "date": bar_date,
+                    "signed_qty": actual_q,
+                    "qty": abs(actual_q),
+                    "entry_price": float(plan_res.get("order_price", current_close)),
+                    "stop_price": plan_res.get("stop_price"),
+                },
+            )
+
+    return plan_res
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="BTCUSDT 12h 实盘/模拟交易调度")
     parser.add_argument("--once", action="store_true", help="立即执行一次并退出")
     parser.add_argument("--dry-run", action="store_true", help="干跑模式，不发送真实下单请求")
+    parser.add_argument("--no-kelly", action="store_true", help="禁用凯利公式，改用固定 NOTIONAL_USDT")
+    parser.add_argument("--kelly-mode", choices=["trading", "classic"], default=KELLY_MODE, help="凯利模式")
+    parser.add_argument("--live-balance", action="store_true", default=KELLY_USE_LIVE_BALANCE, help="从交易所账户读取实时保证金权益")
     args = parser.parse_args()
 
+    use_kelly_flag = USE_KELLY and (not args.no_kelly)
     if args.once:
-        dojob(dry_run=args.dry_run)
+        dojob(
+            dry_run=args.dry_run,
+            use_kelly=use_kelly_flag,
+            kelly_mode=args.kelly_mode,
+            use_live_balance=args.live_balance,
+        )
     else:
         # 对应 Binance 12h 收盘时间 00:00 UTC / 12:00 UTC (UTC+8 08:01 / 20:01)
-        schedule.every().day.at("08:01").do(dojob, dry_run=args.dry_run)
-        schedule.every().day.at("20:01").do(dojob, dry_run=args.dry_run)
-        logger.info("Scheduler started (mode=%s, dry_run=%s).", STRATEGY_MODE, args.dry_run)
+        schedule.every().day.at("08:01").do(
+            dojob,
+            dry_run=args.dry_run,
+            use_kelly=use_kelly_flag,
+            kelly_mode=args.kelly_mode,
+            use_live_balance=args.live_balance,
+        )
+        schedule.every().day.at("20:01").do(
+            dojob,
+            dry_run=args.dry_run,
+            use_kelly=use_kelly_flag,
+            kelly_mode=args.kelly_mode,
+            use_live_balance=args.live_balance,
+        )
+        logger.info(
+            "Scheduler started (mode=%s, dry_run=%s, use_kelly=%s, kelly_mode=%s).",
+            STRATEGY_MODE,
+            args.dry_run,
+            use_kelly_flag,
+            args.kelly_mode,
+        )
         while True:
             schedule.run_pending()
             time.sleep(1)

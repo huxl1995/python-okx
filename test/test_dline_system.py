@@ -15,6 +15,12 @@ from dline.data_stand import (
     stand_features,
 )
 from dline.dlineModel import ChannelSpecificDLinear, RidgeLinearModel
+from dline.kelly import (
+    append_kelly_trade,
+    compute_kelly_fraction,
+    kelly_order_notional,
+    load_kelly_history,
+)
 from dline.stand import CSNStand, Type
 from example.backtest_walkforward import BacktestConfig, run_single_backtest
 from example.run_realtime_zscore import _check_intrabar_risk_order, predict_from_window, simBTC
@@ -287,17 +293,123 @@ class TestExampleLiveStrategyParity(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             csv_path = Path(tmpdir) / "sample.csv"
             df.to_csv(csv_path, index=False)
-            out = simBTC(
+            out_fixed = simBTC(
                 source="csv",
                 csv_path=csv_path,
                 limit=90,
                 signal_threshold=0.002,
                 notional_usdt=Decimal("2000"),
+                use_kelly=False,
                 save_csv=False,
             )
-        self.assertEqual(out["metrics"]["bars"], 41)
-        self.assertEqual(len(out["money_df"]), 41)
-        self.assertEqual(out["money_df"]["date"].nunique(), 41)
+            out_kelly = simBTC(
+                source="csv",
+                csv_path=csv_path,
+                limit=90,
+                signal_threshold=0.002,
+                notional_usdt=Decimal("2000"),
+                use_kelly=True,
+                save_csv=False,
+            )
+        self.assertEqual(out_fixed["metrics"]["bars"], 41)
+        self.assertEqual(len(out_fixed["money_df"]), 41)
+        self.assertEqual(out_fixed["money_df"]["date"].nunique(), 41)
+        self.assertEqual(out_kelly["metrics"]["bars"], 41)
+        self.assertIn("kelly_fraction", out_kelly["control_df"].columns)
+        self.assertIn("notional", out_kelly["control_df"].columns)
+
+
+class TestKellySizing(unittest.TestCase):
+    def test_kelly_classic_and_trading_formulas(self):
+        # 60% 胜率，平均盈利 +6%，平均亏损 -4% -> b = 1.5
+        rets = [0.06] * 6 + [-0.04] * 4
+        est_classic = compute_kelly_fraction(
+            rets,
+            mode="classic",
+            kelly_fraction=1.0,
+            min_trades=5,
+            min_fraction=0.0,
+            max_fraction=2.0,
+        )
+        # classic: 0.6 - 0.4 / 1.5 = 1/3
+        self.assertAlmostEqual(est_classic.raw_kelly, 1.0 / 3.0, places=6)
+        self.assertAlmostEqual(est_classic.fraction, 1.0 / 3.0, places=6)
+
+        est_trading = compute_kelly_fraction(
+            rets,
+            mode="trading",
+            kelly_fraction=0.5,
+            min_trades=5,
+            min_fraction=0.1,
+            max_fraction=10.0,
+        )
+        # trading: 0.6 / 0.04 - 0.4 / 0.06 = 15 - 6.6666667 = 8.3333333; half = 4.1666667
+        self.assertAlmostEqual(est_trading.raw_kelly, 0.6 / 0.04 - 0.4 / 0.06, places=6)
+        self.assertAlmostEqual(est_trading.fraction, 0.5 * (0.6 / 0.04 - 0.4 / 0.06), places=6)
+
+    def test_kelly_warmup_lookback_and_clamping(self):
+        # 样本不足 -> fallback
+        warmup = compute_kelly_fraction([0.05, -0.02], min_trades=10, default_fraction=0.4)
+        self.assertTrue(warmup.used_fallback)
+        self.assertAlmostEqual(warmup.fraction, 0.4, places=6)
+
+        # 全亏样本 -> 截断到 min_fraction
+        all_loss = compute_kelly_fraction([-0.03] * 12, min_trades=10, min_fraction=0.15)
+        self.assertFalse(all_loss.used_fallback)
+        self.assertAlmostEqual(all_loss.fraction, 0.15, places=6)
+
+        # lookback 只看最近 N 笔
+        hist = [-0.05] * 20 + [0.08] * 10
+        recent = compute_kelly_fraction(hist, lookback=10, min_trades=10, max_fraction=0.9)
+        self.assertEqual(recent.sample_count, 10)
+        self.assertAlmostEqual(recent.fraction, 0.9, places=6)
+
+        notional, _ = kelly_order_notional(Decimal("2500"), hist, lookback=10, min_trades=10, max_fraction=0.8)
+        self.assertEqual(notional, Decimal("2000.00"))
+
+    def test_live_resolve_order_notional_with_history(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            hist_path = Path(tmpdir) / "kelly_trades.csv"
+            for i in range(12):
+                ret = 0.05 if i % 3 != 0 else -0.03
+                append_kelly_trade(
+                    hist_path,
+                    {
+                        "date": f"2026-01-{i+1:02d}",
+                        "side": "LONG",
+                        "qty": 0.02,
+                        "entry_price": 50000.0,
+                        "exit_price": 50000.0 * (1.0 + ret),
+                        "gross_profit": 1000.0 * ret,
+                        "profit": 1000.0 * ret,
+                        "return_pct": ret,
+                        "reason": "SIGNAL",
+                    },
+                )
+            df = load_kelly_history(hist_path)
+            self.assertEqual(len(df), 12)
+
+            notional, est = live_runner.resolve_order_notional(
+                use_kelly=True,
+                kelly_mode="trading",
+                kelly_fraction=0.5,
+                kelly_min_trades=10,
+                kelly_max_fraction=1.0,
+                use_live_balance=False,
+                base_capital=Decimal("2000"),
+                history_path=hist_path,
+            )
+            self.assertFalse(est.used_fallback)
+            expected_equity = 2000.0 + float(df["profit"].sum())
+            self.assertAlmostEqual(float(notional), expected_equity * est.fraction, delta=0.02)
+
+            fixed_notional, fixed_est = live_runner.resolve_order_notional(
+                use_kelly=False,
+                base_capital=Decimal("2000"),
+                history_path=hist_path,
+            )
+            self.assertIsNone(fixed_est)
+            self.assertEqual(fixed_notional, Decimal("2000"))
 
 
 if __name__ == "__main__":

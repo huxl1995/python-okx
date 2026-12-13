@@ -40,9 +40,17 @@ from dline.data_stand import (
     restore_return_predictions,
     stand_features,
 )
+from dline.kelly import kelly_order_notional
 from run.run_realtime_zscore import (
     INIT_EPOCHS,
     INTERVAL,
+    KELLY_DEFAULT_FRACTION,
+    KELLY_FRACTION,
+    KELLY_LOOKBACK,
+    KELLY_MAX_FRACTION,
+    KELLY_MIN_FRACTION,
+    KELLY_MIN_TRADES,
+    KELLY_MODE,
     LIMIT,
     LR,
     NOTIONAL_USDT,
@@ -59,6 +67,7 @@ from run.run_realtime_zscore import (
     STRATEGY_MODE,
     SYMBOL,
     TAKE_PROFIT_RATE,
+    USE_KELLY,
     USE_TAKE_PROFIT,
     WEIGHT_DECAY,
     WINDOW_SIZE,
@@ -310,6 +319,14 @@ def simBTC(
     ridge_alpha: float = RIDGE_ALPHA,
     signal_threshold: float = SIGNAL_THRESHOLD,
     notional_usdt: Decimal = NOTIONAL_USDT,
+    use_kelly: bool = USE_KELLY,
+    kelly_mode: str = KELLY_MODE,
+    kelly_fraction: float = KELLY_FRACTION,
+    kelly_lookback: int | None = KELLY_LOOKBACK,
+    kelly_min_trades: int = KELLY_MIN_TRADES,
+    kelly_default_fraction: float = KELLY_DEFAULT_FRACTION,
+    kelly_min_fraction: float = KELLY_MIN_FRACTION,
+    kelly_max_fraction: float = KELLY_MAX_FRACTION,
     stop_market_rate: float = STOP_MARKET_RATE,
     take_profit_rate: float = TAKE_PROFIT_RATE,
     use_take_profit: bool = USE_TAKE_PROFIT,
@@ -347,15 +364,21 @@ def simBTC(
     stop_market_price: Decimal | None = None
     take_profit_price: Decimal | None = None
     model_state = None
+    entry_kelly_fraction = 1.0
 
     money_list = []
     control_history = []
     trade_history = []
 
+    kelly_desc = (
+        f"ON(mode={kelly_mode}, scale={kelly_fraction}, lb={kelly_lookback}, cap=[{kelly_min_fraction},{kelly_max_fraction}])"
+        if use_kelly
+        else "OFF(fixed)"
+    )
     print(
         f"开始历史模拟: mode={strategy_mode}, signal_mode={signal_mode}, limit={limit}, "
-        f"threshold={signal_threshold}, notional={notional_usdt} USDT, stop_loss={stop_market_rate:.1%}, "
-        f"use_tp={use_take_profit}, bars={sim_start_idx}..{len(df)-1} "
+        f"threshold={signal_threshold}, capital={notional_usdt} USDT, kelly={kelly_desc}, "
+        f"stop_loss={stop_market_rate:.1%}, use_tp={use_take_profit}, bars={sim_start_idx}..{len(df)-1} "
         f"({df['date'].iloc[sim_start_idx]} -> {df['date'].iloc[-1]})"
     )
 
@@ -392,6 +415,8 @@ def simBTC(
             else:
                 clear_money -= stop_change_quant * (Decimal("1") + fee_rate_dec) * stop_exec_price
 
+            trade_notional = float(abs(quant) * entry_price)
+            return_pct = float(net_profit) / trade_notional if trade_notional > 0 else 0.0
             trade_history.append({
                 "date": bar_date,
                 "side": "LONG" if quant > 0 else "SHORT",
@@ -400,6 +425,8 @@ def simBTC(
                 "exit_price": float(stop_exec_price),
                 "gross_profit": float(gross_profit),
                 "profit": float(net_profit),
+                "return_pct": return_pct,
+                "kelly_fraction": entry_kelly_fraction,
                 "reason": stop_reason,
             })
 
@@ -408,7 +435,7 @@ def simBTC(
             stop_market_price = None
             take_profit_price = None
 
-        # 2. 收盘调度等价逻辑：特征构建 + 训练预测 + state3 信号
+        # 2. 收盘调度等价逻辑：特征构建 + 训练预测 + 凯利金额计算 + state3 信号
         restored, current_close, model_state = predict_from_window(
             window_df,
             strategy_mode=strategy_mode,
@@ -419,12 +446,31 @@ def simBTC(
             ridge_alpha=ridge_alpha,
             seed=seed,
         )
+        current_equity = max(notional_usdt + clear_money + quant * current_close_dec, Decimal("0"))
+        if use_kelly:
+            closed_returns = [t["return_pct"] for t in trade_history]
+            bar_notional, kelly_est = kelly_order_notional(
+                current_equity,
+                closed_returns,
+                mode=kelly_mode,
+                kelly_fraction=kelly_fraction,
+                min_trades=kelly_min_trades,
+                lookback=kelly_lookback,
+                default_fraction=kelly_default_fraction,
+                min_fraction=kelly_min_fraction,
+                max_fraction=kelly_max_fraction,
+            )
+            bar_kelly_frac = kelly_est.fraction
+        else:
+            bar_notional = notional_usdt
+            bar_kelly_frac = 1.0
+
         change_quant = state3(
             restored,
             quant,
             current_close,
             threshold=signal_threshold,
-            notional=notional_usdt,
+            notional=bar_notional,
             signal_mode=signal_mode,
         )
 
@@ -440,6 +486,8 @@ def simBTC(
                 entry_fee = closed_qty * entry_price * fee_rate_dec
                 exit_fee = closed_qty * order_price * fee_rate_dec
                 net_profit = gross_profit - entry_fee - exit_fee
+                trade_notional = float(closed_qty * entry_price)
+                return_pct = float(net_profit) / trade_notional if trade_notional > 0 else 0.0
                 trade_history.append({
                     "date": bar_date,
                     "side": "LONG" if prev_quant > 0 else "SHORT",
@@ -448,6 +496,8 @@ def simBTC(
                     "exit_price": float(order_price),
                     "gross_profit": float(gross_profit),
                     "profit": float(net_profit),
+                    "return_pct": return_pct,
+                    "kelly_fraction": entry_kelly_fraction,
                     "reason": "SIGNAL",
                 })
 
@@ -466,6 +516,7 @@ def simBTC(
                 take_profit_price = None
             else:
                 entry_price = order_price
+                entry_kelly_fraction = bar_kelly_frac
                 if quant > 0:
                     stop_market_price = Decimal(str(round(float(order_price) * (1.0 - stop_market_rate), price_precision)))
                     take_profit_price = Decimal(str(round(float(order_price) * (1.0 + take_profit_rate), price_precision)))
@@ -479,7 +530,8 @@ def simBTC(
         if verbose or change_quant != 0 or stop_change_quant != 0:
             print(
                 f"num={num}, date={bar_date}, stop={stop_change_quant}, change={change_quant}, "
-                f"quant={quant}, close={current_close:.1f}, money={total_money:.2f}, clear_money={total_clear_money:.2f}"
+                f"quant={quant}, notional={bar_notional:.2f}(k={bar_kelly_frac:.2f}), "
+                f"close={current_close:.1f}, money={total_money:.2f}, clear_money={total_clear_money:.2f}"
             )
 
         control_history.append({
@@ -487,6 +539,8 @@ def simBTC(
             "stop_change": float(stop_change_quant),
             "change": float(change_quant),
             "quant": float(quant),
+            "notional": float(bar_notional),
+            "kelly_fraction": float(bar_kelly_frac),
             "open": bar_open,
             "high": bar_high,
             "low": bar_low,
@@ -505,7 +559,8 @@ def simBTC(
     if save_csv and output_dir is not None:
         out_dir = Path(output_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
-        prefix = f"{limit}_{seed}_{INTERVAL}_{seq_len}_{pred_len}_{strategy_mode}_{trade_fee_rate}_{LABEL}"
+        kelly_tag = f"kelly_{kelly_mode}" if use_kelly else "fixed"
+        prefix = f"{limit}_{seed}_{INTERVAL}_{seq_len}_{pred_len}_{strategy_mode}_{kelly_tag}_{trade_fee_rate}_{LABEL}"
         control_df.to_csv(out_dir / f"{prefix}_change_history.csv", index=False)
         money_df.to_csv(out_dir / f"{prefix}_money.csv", index=False)
         trade_df.to_csv(out_dir / f"{prefix}_trade_history.csv", index=False)
@@ -520,9 +575,9 @@ def simBTC(
     )
 
     print(
-        f"\n=== 回测汇总 ({strategy_mode}) ===\n"
+        f"\n=== 回测汇总 ({strategy_mode} | { 'Kelly:' + kelly_mode if use_kelly else 'Fixed Notional' }) ===\n"
         f"区间: {df['date'].iloc[sim_start_idx]} -> {df['date'].iloc[-1]} ({metrics['bars']} bars, {metrics['days']:.1f} 天)\n"
-        f"名义下单本金: {float(notional_usdt):.2f} USDT | 毛盈利: {metrics['gross_pnl']:+.2f} | 净盈利(扣费): {metrics['net_pnl']:+.2f}\n"
+        f"初始本金: {float(notional_usdt):.2f} USDT | 毛盈利: {metrics['gross_pnl']:+.2f} | 净盈利(扣费): {metrics['net_pnl']:+.2f}\n"
         f"累计收益率: {metrics['total_return']:+.2%} | 年化收益率: {metrics['annual_return']:+.2%} | Buy&Hold: {metrics['bh_ret']:+.2%}\n"
         f"最大回撤: {metrics['max_drawdown']:.2%} | 夏普比率: {metrics['sharpe']:.2f} | 卡玛比率: {metrics['calmar']:.2f}\n"
         f"平仓交易次数: {metrics['trades']} (止损 {metrics['stop_count']} 次, 止盈 {metrics['tp_count']} 次) | 胜率: {metrics['win_rate']:.1%}"
@@ -545,7 +600,12 @@ if __name__ == "__main__":
     parser.add_argument("--mode", choices=["return_ridge", "return_dlinear", "zscore"], default=STRATEGY_MODE)
     parser.add_argument("--limit", type=int, default=LIMIT)
     parser.add_argument("--threshold", type=float, default=SIGNAL_THRESHOLD)
-    parser.add_argument("--notional", type=str, default=str(NOTIONAL_USDT))
+    parser.add_argument("--notional", type=str, default=str(NOTIONAL_USDT), help="初始本金（固定模式下为每笔名义金额）")
+    parser.add_argument("--no-kelly", action="store_true", help="禁用凯利公式，使用固定 --notional 下单")
+    parser.add_argument("--kelly-mode", choices=["trading", "classic"], default=KELLY_MODE)
+    parser.add_argument("--kelly-fraction", type=float, default=KELLY_FRACTION, help="凯利缩放系数（0.5 为半凯利）")
+    parser.add_argument("--kelly-lookback", type=int, default=KELLY_LOOKBACK, help="凯利统计滚动平仓样本数（<=0 表示全样本）")
+    parser.add_argument("--kelly-max", type=float, default=KELLY_MAX_FRACTION, help="单次投入占总权益最大比例")
     parser.add_argument("--stop-loss", type=float, default=STOP_MARKET_RATE)
     parser.add_argument("--use-tp", action="store_true", default=USE_TAKE_PROFIT)
     parser.add_argument("--no-save", action="store_true", help="不写输出 CSV 文件")
@@ -561,6 +621,11 @@ if __name__ == "__main__":
         limit=args.limit,
         signal_threshold=args.threshold,
         notional_usdt=Decimal(args.notional),
+        use_kelly=USE_KELLY and (not args.no_kelly),
+        kelly_mode=args.kelly_mode,
+        kelly_fraction=args.kelly_fraction,
+        kelly_lookback=args.kelly_lookback if args.kelly_lookback and args.kelly_lookback > 0 else None,
+        kelly_max_fraction=args.kelly_max,
         stop_market_rate=args.stop_loss,
         use_take_profit=args.use_tp,
         save_csv=not args.no_save,
