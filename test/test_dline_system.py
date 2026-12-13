@@ -17,6 +17,8 @@ from dline.data_stand import (
 from dline.dlineModel import ChannelSpecificDLinear, RidgeLinearModel
 from dline.stand import CSNStand, Type
 from example.backtest_walkforward import BacktestConfig, run_single_backtest
+from example.run_realtime_zscore import _check_intrabar_risk_order, predict_from_window, simBTC
+import run.run_realtime_zscore as live_runner
 from run.run_realtime_zscore import execute_trade_plan, state3, symmetric_order_qty
 
 
@@ -235,6 +237,67 @@ class TestWalkForwardBacktest(unittest.TestCase):
         self.assertEqual(res["bars"], 40)
         self.assertIn("sharpe", res)
         self.assertIn("max_dd", res)
+
+
+class TestExampleLiveStrategyParity(unittest.TestCase):
+    def test_predict_from_window_matches_live_runner(self):
+        df = _make_sample_klines(120)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            orig_path = live_runner.MODEL_PATH
+            orig_mode = live_runner.STRATEGY_MODE
+            try:
+                live_runner.MODEL_PATH = Path(tmpdir) / "live_model.pt"
+                live_runner.STRATEGY_MODE = "return_ridge"
+                live_restored, live_close = live_runner._train_and_predict(df.copy())
+                sim_restored, sim_close, _ = predict_from_window(df.copy(), strategy_mode="return_ridge")
+            finally:
+                live_runner.MODEL_PATH = orig_path
+                live_runner.STRATEGY_MODE = orig_mode
+
+        self.assertEqual(live_close, sim_close)
+        np.testing.assert_allclose(live_restored["close"], sim_restored["close"], rtol=1e-10, atol=1e-10)
+
+    def test_intrabar_stop_market_and_tp_toggle(self):
+        # 多头触发止损
+        px, reason = _check_intrabar_risk_order(
+            bar_high=51000.0,
+            bar_low=44900.0,
+            quant=Decimal("0.04"),
+            stop_market_price=Decimal("45000.0"),
+            take_profit_price=Decimal("58000.0"),
+            use_take_profit=False,
+        )
+        self.assertEqual(px, Decimal("45000.0"))
+        self.assertEqual(reason, "STOP_MARKET")
+
+        # USE_TAKE_PROFIT=False 时不触发止盈
+        px_no_tp, reason_no_tp = _check_intrabar_risk_order(
+            bar_high=59000.0,
+            bar_low=49000.0,
+            quant=Decimal("0.04"),
+            stop_market_price=Decimal("45000.0"),
+            take_profit_price=Decimal("58000.0"),
+            use_take_profit=False,
+        )
+        self.assertIsNone(px_no_tp)
+        self.assertIsNone(reason_no_tp)
+
+    def test_example_simbtc_offline_csv_smoke(self):
+        df = _make_sample_klines(130)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            csv_path = Path(tmpdir) / "sample.csv"
+            df.to_csv(csv_path, index=False)
+            out = simBTC(
+                source="csv",
+                csv_path=csv_path,
+                limit=90,
+                signal_threshold=0.002,
+                notional_usdt=Decimal("2000"),
+                save_csv=False,
+            )
+        self.assertEqual(out["metrics"]["bars"], 41)
+        self.assertEqual(len(out["money_df"]), 41)
+        self.assertEqual(out["money_df"]["date"].nunique(), 41)
 
 
 if __name__ == "__main__":
