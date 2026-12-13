@@ -33,16 +33,16 @@ from decimal import Decimal, ROUND_FLOOR
 # ---------- 参数配置 ----------
 SYMBOL = "BTCUSDT"
 INTERVAL = "12h"       # K 线周期: 1m, 5m, 1h, 1d 等
-LIMIT = 180          # 拉取条数（Binance 单次最多 1000）
+LIMIT = 90          # 拉取条数（Binance 单次最多 1000）
 SEQ_LEN = 30
 WINDOW_SIZE = SEQ_LEN      # 滚动 Z-Score 窗口# 输入序列长度（用过去 30 根 K 线）
 PRED_LEN = 3          # 预测未来 5 根 K 线
 EPOCHS = 100
 PER_EPOCHS = 15
 TRADE_FEE_RATE = 0.0005
-STOP_MARKET_RATE = 1
-PROFIT_MARKET_RATE=1
-SEED=38
+STOP_MARKET_RATE = 0.1
+PROFIT_MARKET_RATE=0.1
+SEED=40
 # 全局变量定义
 MONEY = 0
 CLEAR_MONEY = 0
@@ -50,7 +50,7 @@ PRICE=0
 CURRENT_PRICE=0
 STOP_MARKET_PRICE=0
 PROFIT_MARKET_PRICE=0
-
+HOLD_TIMES=0
 LABEL = "not_reuse_future_rtz"
 MODEL_NAME = (
     str(LIMIT) + "_" +str(SEED)+"_"+ INTERVAL + "_" + str(EPOCHS) + "_" + str(PER_EPOCHS)
@@ -73,8 +73,8 @@ torch.manual_seed(SEED)
 def simBTC():
     global MONEY, CLEAR_MONEY  # 提到函数最顶部声明
 
-    begin_time = datetime(2022, 1, 1, 0, 0, 0)
-    end_time = datetime(2026, 11, 28, 0, 0, 0)
+    begin_time = datetime(2026, 6, 1, 0, 0, 0)
+    end_time = datetime(2026, 12, 8, 0, 0, 0)
 
     # 将核心持仓量、仓位数据初始化为 Decimal 确保全局运算一致
     num = 0
@@ -95,6 +95,7 @@ def simBTC():
             seq_len=SEQ_LEN,
             pred_len=PRED_LEN,
             epochs=PER_EPOCHS,
+            seed=SEED,
             log=False
         )
         preData = data_np[-SEQ_LEN:]
@@ -132,7 +133,7 @@ def simBTC():
             if change_quant <= 0:
                 CLEAR_MONEY = CLEAR_MONEY - change_quant * (Decimal('1') - Decimal(str(TRADE_FEE_RATE))) * current_close
                 STOP_MARKET_PRICE=Decimal(1+STOP_MARKET_RATE)*current_close
-                PROFIT_MARKET_PRICE=Decimal(1-STOP_MARKET_PRICE)*current_close
+                PROFIT_MARKET_PRICE=Decimal(1-STOP_MARKET_RATE)*current_close
             else:
                 CLEAR_MONEY = CLEAR_MONEY - change_quant * (Decimal('1') + Decimal(str(TRADE_FEE_RATE))) * current_close
                 STOP_MARKET_PRICE=Decimal(1-STOP_MARKET_RATE)*current_close
@@ -190,26 +191,9 @@ def simBTC():
 def get_ori_change_quant(kline_df, quant, restored):
     return state3(restored, quant, float(kline_df["close"].to_numpy()[-1]))
 
-#
-# def state(restored, quant, close_price):
-#     min_close = min(restored["close"][0], restored["close"][1], restored["close"][2], restored["close"][3], restored["close"][4])
-#     max_close = max(restored["close"][0], restored["close"][1], restored["close"][2], restored["close"][3], restored["close"][4])
-#     if close_price >= max_close:
-#         if quant >= 0:
-#             return -1
-#         else:
-#             return 0
-#     elif close_price <= min_close:
-#         if quant <= 0:
-#             return 1
-#         else:
-#             return 0
-#     else:
-#         return 0
 
 
 def state3(restored, quant, close_price):
-    global MONEY  # 显式声明全局变量
     quant = Decimal(str(quant))
     # 1. 修复切片问题，取预测未来的前3个周期的最值
     min_close = min(restored["close"][0], restored["close"][1], restored["close"][2])
@@ -233,36 +217,8 @@ def state3(restored, quant, close_price):
         else:
             return Decimal('0')
     else:
-        # 3. 修复原代码兜底直接清仓/加仓的 Bug：在区间内波动时，保持仓位不动
         return Decimal('0')
 
-#
-# def state_clear(restored, quant, close_price):
-#     global CLEAR_MONEY  # 显式声明全局变量
-#     quant = Decimal(str(quant))
-#
-#     # 1. 修复切片问题
-#     min_close = min(restored["close"][0], restored["close"][1], restored["close"][2])
-#     max_close = max(restored["close"][0], restored["close"][1], restored["close"][2])
-#
-#     # 2. 核心逻辑重构
-#     if close_price > max_close:
-#         if quant > 0:
-#             return -1 * quant
-#         elif quant==0:
-#             return (-1*Decimal('100000') / Decimal(str(close_price))).quantize(Decimal('0.0001'), ROUND_FLOOR)
-#         else:
-#             return Decimal('0')
-#
-#     elif close_price < min_close:
-#         if quant == 0:
-#             return (Decimal('100000') / Decimal(str(close_price))).quantize(Decimal('0.0001'), ROUND_FLOOR)
-#         elif quant<0:
-#             return -1*quant
-#         else:
-#             return Decimal('0')
-#     else:
-#         return Decimal('0')
 
 def stop_market(kline_df, quant):
     global STOP_MARKET_PRICE,PROFIT_MARKET_PRICE
@@ -277,17 +233,17 @@ def stop_market(kline_df, quant):
     elif quant>0 and Decimal(max_price)>=PROFIT_MARKET_PRICE:
         return quant*-1,PROFIT_MARKET_PRICE
     else:
-        close_price=Decimal(kline_df["close"].to_numpy()[-1])
-        if quant <0:
-            if close_price*Decimal(1+STOP_MARKET_RATE)<STOP_MARKET_PRICE:
-                STOP_MARKET_PRICE=close_price*Decimal(1+STOP_MARKET_RATE)
-            if close_price*Decimal(1-PROFIT_MARKET_PRICE)<PROFIT_MARKET_PRICE:
-                PROFIT_MARKET_PRICE=close_price*Decimal(1-PROFIT_MARKET_PRICE)
-        if quant>0:
-            if close_price*Decimal(1-STOP_MARKET_RATE)>STOP_MARKET_PRICE:
-                STOP_MARKET_PRICE=close_price*Decimal(1-STOP_MARKET_RATE)
-            if close_price*Decimal(1+PROFIT_MARKET_RATE)>PROFIT_MARKET_PRICE:
-                PROFIT_MARKET_PRICE=close_price*Decimal(1+PROFIT_MARKET_RATE)
+        # close_price=Decimal(kline_df["close"].to_numpy()[-1])
+        # if quant <0:
+        #     if close_price*Decimal(1+STOP_MARKET_RATE)<STOP_MARKET_PRICE:
+        #         STOP_MARKET_PRICE=close_price*Decimal(1+STOP_MARKET_RATE)
+        #     if close_price*Decimal(1-PROFIT_MARKET_PRICE)<PROFIT_MARKET_PRICE:
+        #         PROFIT_MARKET_PRICE=close_price*Decimal(1-PROFIT_MARKET_PRICE)
+        # if quant>0:
+        #     if close_price*Decimal(1-STOP_MARKET_RATE)>STOP_MARKET_PRICE:
+        #         STOP_MARKET_PRICE=close_price*Decimal(1-STOP_MARKET_RATE)
+        #     if close_price*Decimal(1+PROFIT_MARKET_RATE)>PROFIT_MARKET_PRICE:
+        #         PROFIT_MARKET_PRICE=close_price*Decimal(1+PROFIT_MARKET_RATE)
         return 0,0
 if __name__=='__main__':
     simBTC()

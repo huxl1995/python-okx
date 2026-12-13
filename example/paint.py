@@ -3,8 +3,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 # 读取数据
-df = pd.read_csv('150_38_12h_100_15_30_3_0.0005_not_reuse_future_rtz_money.csv')
-#df1 = pd.read_csv('180_38_12h_100_15_30_3_0.0005_not_reuse_future_rtz_1w_money.csv')
+df = pd.read_csv('90_40_12h_100_15_30_3_0.0005_not_reuse_future_rtz_money.csv')
+df1 = pd.read_csv('180_40_12h_100_15_30_3_0.0005_not_reuse_future_rtz_money1.csv')
 
 
 def plot_with_hover(data, title):
@@ -112,6 +112,6 @@ def plot_with_hover(data, title):
 
 # 生成图表
 plot_with_hover(df, 'money')
-#plot_with_hover(df1, 'money1')
+plot_with_hover(df1, 'money1')
 
 plt.show()
