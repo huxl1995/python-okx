@@ -44,9 +44,14 @@ def fetch_klines(
     limit: int = 1000,
     start_time = None,
     end_time = None,
+    only_closed: bool = False,
 ) -> pd.DataFrame:
     """
     从 Binance 获取 K 线数据并转换为标准 DataFrame。
+
+    Args:
+        only_closed: 为 True 时过滤掉尚未收盘（close_time > 当前时间）的最后一根 K 线，
+                     确保实盘特征与回测完全对齐。
 
     Returns:
         包含 date, open, high, low, close, volume 列的 DataFrame
@@ -68,8 +73,13 @@ def fetch_klines(
 
         df = pd.DataFrame(raw, columns=KLINES_COLUMNS)
         df["date"] = pd.to_datetime(df["open_time"], unit="ms")
+        df["close_time"] = pd.to_numeric(df["close_time"], errors="coerce")
         for col in ["open", "high", "low", "close", "volume"]:
             df[col] = pd.to_numeric(df[col], errors="coerce")
+
+        if only_closed and len(df) > 0:
+            now_ms = int(datetime.utcnow().timestamp() * 1000)
+            df = df[df["close_time"] <= now_ms]
 
         return df[["date", "open", "high", "low", "close", "volume"]].reset_index(drop=True)
     except Exception as e:

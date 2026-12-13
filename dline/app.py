@@ -9,28 +9,50 @@ from torch.utils.data import DataLoader
 
 from binanace.future.future_klines import fetch_klines
 from dline.data_stand import stand_features, restore_predictions_included_self
-from dline.dlineModel import DLinearForStock, StockDataset
+from dline.dlineModel import ChannelSpecificDLinear, DLinearForStock, StockDataset
+
+
+def _build_model(model_type="dlinear", seq_len=30, pred_len=5, num_features=4, **model_kwargs):
+    if model_type == "channel_dlinear":
+        return ChannelSpecificDLinear(
+            seq_len=seq_len,
+            pred_len=pred_len,
+            num_features=num_features,
+            **model_kwargs,
+        )
+    return DLinearForStock(seq_len=seq_len, pred_len=pred_len, num_features=num_features)
+
 
 def load_model(path, seq_len=30, pred_len=5, num_features=4, map_location=None):
     """
-    从文件加载训练好的 DLinearForStock 模型。
+    从文件加载训练好的 DLinear 模型。
 
     支持两种保存格式：
-    - 完整 checkpoint：{"state_dict": ..., "seq_len": ..., "pred_len": ..., "num_features": ...}
+    - 完整 checkpoint：{"state_dict": ..., "seq_len": ..., "pred_len": ..., "num_features": ..., "model_type": ...}
     - 仅 state_dict
     """
     device = map_location if map_location is not None else "cpu"
     checkpoint = torch.load(path, map_location=device, weights_only=False)
 
+    model_type = "dlinear"
+    model_kwargs = {}
     if isinstance(checkpoint, dict) and "state_dict" in checkpoint:
         state_dict = checkpoint["state_dict"]
         seq_len = checkpoint.get("seq_len", seq_len)
         pred_len = checkpoint.get("pred_len", pred_len)
         num_features = checkpoint.get("num_features", num_features)
+        model_type = checkpoint.get("model_type", "dlinear")
+        model_kwargs = checkpoint.get("model_kwargs", {})
     else:
         state_dict = checkpoint
 
-    model = DLinearForStock(seq_len=seq_len, pred_len=pred_len, num_features=num_features)
+    model = _build_model(
+        model_type=model_type,
+        seq_len=seq_len,
+        pred_len=pred_len,
+        num_features=num_features,
+        **model_kwargs,
+    )
     model.load_state_dict(state_dict)
     model.eval()
     return model
@@ -152,22 +174,14 @@ def train_only(
     batch_size=32,
     lr=5e-5,
     seed=38,
-    log=True
+    log=True,
+    model_type="dlinear",
+    weight_decay=0.0,
+    loss_type="mse",
+    **model_kwargs,
 ):
     """
-    训练 DLinearForStock 模型并保存到文件。
-
-    Args:
-        data: 训练数据，numpy 数组 (样本数, 特征数) 或 csv 文件路径
-        save_path: 模型保存路径
-        seq_len: 输入序列长度
-        pred_len: 预测序列长度
-        epochs: 训练轮数
-        batch_size: 批次大小
-        lr: 学习率
-
-    Returns:
-        训练完成的 DLinearForStock 模型
+    训练 DLinear 模型并返回（不落盘）。支持传入已有 model 进行增量微调。
     """
     if isinstance(data, str):
         data = np.loadtxt(data, delimiter=",", dtype=np.float64)
@@ -178,28 +192,62 @@ def train_only(
     num_features = data.shape[1]
     if len(data) < seq_len + pred_len:
         raise ValueError(f"训练数据长度不足，至少需要 {seq_len + pred_len} 条样本")
-    set_seed(seed)
-    dataset = StockDataset(data, seq_len, pred_len)
-    train_loader = DataLoader(dataset, batch_size=batch_size, shuffle=True)
     if model is None:
-        model = DLinearForStock(seq_len=seq_len, pred_len=pred_len, num_features=num_features)
-    criterion = nn.MSELoss()
-    optimizer = torch.optim.Adam(model.parameters(), lr=lr)
+        set_seed(seed)
+        model = _build_model(
+            model_type=model_type,
+            seq_len=seq_len,
+            pred_len=pred_len,
+            num_features=num_features,
+            **model_kwargs,
+        )
+    # 预构建滑动窗口张量并直接按 batch 切片，避免小数据集上 DataLoader 的 Python 调度开销
+    data_tensor = torch.tensor(data, dtype=torch.float32)
+    num_samples = len(data_tensor) - seq_len - pred_len + 1
+    idx = torch.arange(num_samples).unsqueeze(1)
+    x_all = data_tensor[idx + torch.arange(seq_len).unsqueeze(0)]
+    y_all = data_tensor[idx + seq_len + torch.arange(pred_len).unsqueeze(0)]
+
+    criterion = nn.HuberLoss(delta=0.05) if loss_type == "huber" else nn.MSELoss()
+    optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
 
     model.train()
+    last_loss = 0.0
     for epoch in range(epochs):
+        perm = torch.randperm(num_samples)
         epoch_loss = 0.0
-        for batch_x, batch_y in train_loader:
+        batches = 0
+        for start in range(0, num_samples, batch_size):
+            batch_idx = perm[start : start + batch_size]
+            batch_x = x_all[batch_idx]
+            batch_y = y_all[batch_idx]
             optimizer.zero_grad()
             outputs = model(batch_x)
             loss = criterion(outputs, batch_y)
             loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
             optimizer.step()
             epoch_loss += loss.item()
+            batches += 1
+        last_loss = epoch_loss / max(batches, 1)
     if log:
-        print(f"Epoch [{epoch + 1}/{epochs}], Loss: {epoch_loss / len(train_loader):.4f}")
+        print(f"Epoch [{epochs}/{epochs}], Loss: {last_loss:.6f}")
     model.eval()
     return model
+
+
+def save_model(model, save_path, model_type="dlinear", model_kwargs=None):
+    torch.save(
+        {
+            "state_dict": model.state_dict(),
+            "seq_len": model.seq_len,
+            "pred_len": model.pred_len,
+            "num_features": getattr(model, "num_features", None),
+            "model_type": model_type,
+            "model_kwargs": model_kwargs or {},
+        },
+        save_path,
+    )
 
 def train_only_with_model(model,
     data,

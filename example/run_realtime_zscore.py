@@ -153,12 +153,12 @@ def simBTC():
             # 修复原逻辑中 clear_change_quant 误加到常规 change_quant 的逻辑隐患
             if change_quant <= 0:
                 CLEAR_MONEY = CLEAR_MONEY - change_quant * (Decimal('1') - Decimal(str(TRADE_FEE_RATE))) * current_close
-                STOP_MARKET_PRICE=Decimal(1+STOP_MARKET_RATE)*current_close
-                PROFIT_MARKET_PRICE=Decimal(1-STOP_MARKET_PRICE)*current_close
+                STOP_MARKET_PRICE = Decimal(str(1 + STOP_MARKET_RATE)) * current_close
+                PROFIT_MARKET_PRICE = Decimal(str(1 - PROFIT_MARKET_RATE)) * current_close
             else:
                 CLEAR_MONEY = CLEAR_MONEY - change_quant * (Decimal('1') + Decimal(str(TRADE_FEE_RATE))) * current_close
-                STOP_MARKET_PRICE=Decimal(1-STOP_MARKET_RATE)*current_close
-                PROFIT_MARKET_PRICE=Decimal(1+PROFIT_MARKET_RATE)*current_close
+                STOP_MARKET_PRICE = Decimal(str(1 - STOP_MARKET_RATE)) * current_close
+                PROFIT_MARKET_PRICE = Decimal(str(1 + PROFIT_MARKET_RATE)) * current_close
         money_str = str(MONEY)
         clear_money_str = str(CLEAR_MONEY)
         print(
@@ -298,17 +298,17 @@ def stop_market(kline_df, quant):
     elif quant>0 and Decimal(max_price)>=PROFIT_MARKET_PRICE:
         return quant*-1,PROFIT_MARKET_PRICE
     else:
-        close_price=Decimal(kline_df["close"].to_numpy()[-1])
-        if quant <0:
-            if close_price*Decimal(1+STOP_MARKET_RATE)<STOP_MARKET_PRICE:
-                STOP_MARKET_PRICE=close_price*Decimal(1+STOP_MARKET_RATE)
-            if close_price*Decimal(1-PROFIT_MARKET_PRICE)<PROFIT_MARKET_PRICE:
-                PROFIT_MARKET_PRICE=close_price*Decimal(1-PROFIT_MARKET_PRICE)
-        if quant>0:
-            if close_price*Decimal(1-STOP_MARKET_RATE)>STOP_MARKET_PRICE:
-                STOP_MARKET_PRICE=close_price*Decimal(1-STOP_MARKET_RATE)
-            if close_price*Decimal(1+PROFIT_MARKET_RATE)>PROFIT_MARKET_PRICE:
-                PROFIT_MARKET_PRICE=close_price*Decimal(1+PROFIT_MARKET_RATE)
+        close_price = Decimal(str(kline_df["close"].to_numpy()[-1]))
+        if quant < 0:
+            if close_price * Decimal(str(1 + STOP_MARKET_RATE)) < STOP_MARKET_PRICE:
+                STOP_MARKET_PRICE = close_price * Decimal(str(1 + STOP_MARKET_RATE))
+            if close_price * Decimal(str(1 - PROFIT_MARKET_RATE)) < PROFIT_MARKET_PRICE:
+                PROFIT_MARKET_PRICE = close_price * Decimal(str(1 - PROFIT_MARKET_RATE))
+        if quant > 0:
+            if close_price * Decimal(str(1 - STOP_MARKET_RATE)) > STOP_MARKET_PRICE:
+                STOP_MARKET_PRICE = close_price * Decimal(str(1 - STOP_MARKET_RATE))
+            if close_price * Decimal(str(1 + PROFIT_MARKET_RATE)) > PROFIT_MARKET_PRICE:
+                PROFIT_MARKET_PRICE = close_price * Decimal(str(1 + PROFIT_MARKET_RATE))
         return 0,0
 if __name__=='__main__':
     simBTC()

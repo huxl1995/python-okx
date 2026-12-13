@@ -81,8 +81,8 @@ def simBTC():
     quant = Decimal('0')
     money_list = []
     control_history = []
-    money_list.append({"date": begin_time, "money": 0, "clear_money": 0})
     trade_history=[]
+    fee_rate_dec = Decimal(str(TRADE_FEE_RATE))
     while begin_time < end_time:
         time.sleep(0.1)
         kline_df = fetch_klines(symbol=SYMBOL, interval=INTERVAL, limit=LIMIT, end_time=int(begin_time.timestamp()) * 1000)
@@ -123,8 +123,15 @@ def simBTC():
         change_quant = Decimal(str(get_ori_change_quant(kline_df, quant, restored)))
         current_close = Decimal(str(kline_df["close"].to_numpy()[-1]))
         if change_quant != 0:
-            if quant !=0:
-                trade_history.append({"date":begin_time,"profit":(current_close-CURRENT_PRICE)*quant})
+            if quant != 0:
+                gross_profit = (current_close - CURRENT_PRICE) * quant
+                entry_fee = abs(quant) * CURRENT_PRICE * fee_rate_dec
+                exit_fee = abs(change_quant) * current_close * fee_rate_dec
+                trade_history.append({
+                    "date": begin_time,
+                    "profit": float(gross_profit - entry_fee - exit_fee),
+                    "gross_profit": float(gross_profit),
+                })
             quant = quant + change_quant
             PRICE=current_close
             CURRENT_PRICE = current_close

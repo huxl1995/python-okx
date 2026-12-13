@@ -35,8 +35,10 @@ def new_market_order(symbol,side,quant):
 
         data = response.data()
         logging.info(f"new_order() response: {data}")
+        return data
     except Exception as e:
         logging.error(f"new_order() error: {e}")
+        return None
 def new_limit_order(symbol,side,quant,price):
     try:
         response = client.rest_api.new_order(
@@ -53,8 +55,10 @@ def new_limit_order(symbol,side,quant,price):
 
         data = response.data()
         logging.info(f"new_order() response: {data}")
+        return data
     except Exception as e:
         logging.error(f"new_order() error: {e}")
+        return None
 def cancel_all_open_orders(symbol):
     try:
         response = client.rest_api.cancel_all_open_orders(
@@ -66,8 +70,10 @@ def cancel_all_open_orders(symbol):
 
         data = response.data()
         logging.info(f"cancel_all_open_orders() response: {data}")
+        return data
     except Exception as e:
         logging.error(f"cancel_all_open_orders() error: {e}")
+        return None
 def new_algo_order(symbol,type,side,trigger_price):
     try:
         response = client.rest_api.new_algo_order(
@@ -86,8 +92,10 @@ def new_algo_order(symbol,type,side,trigger_price):
 
         data = response.data()
         logging.info(f"new_algo_order() response: {data}")
+        return data
     except Exception as e:
         logging.error(f"new_algo_order() error: {e}")
+        return None
 def cancel_all_algo_open_orders(symbol):
     try:
         response = client.rest_api.cancel_all_algo_open_orders(
@@ -99,8 +107,10 @@ def cancel_all_algo_open_orders(symbol):
 
         data = response.data()
         logging.info(f"cancel_all_algo_open_orders() response: {data}")
+        return data
     except Exception as e:
         logging.error(f"cancel_all_algo_open_orders() error: {e}")
+        return None
 def trailing_stop_market(symbol,stop_rate):
     response = client.rest_api.position_information_v3(symbol)
     data=response.data()

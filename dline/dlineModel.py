@@ -74,6 +74,60 @@ class DLinearForStock(nn.Module):
         x_out = x_out + seq_last
 
         return x_out
+
+
+class ChannelSpecificDLinear(nn.Module):
+    """
+    通道独立 DLinear 模型：
+    1) 为每个特征通道分配独立的时间投影权重，避免成交量与价格共用同一组线性系数；
+    2) 支持关闭 NLinear 末值平移（当输入已是平稳对数收益率时，不做 x - seq_last）；
+    3) 对趋势和季节分量加入可学习的通道独立映射，并可选交叉特征混合。
+    """
+
+    def __init__(self, seq_len, pred_len, num_features, kernel_size=5, use_nlinear=False, cross_channel=True):
+        super().__init__()
+        self.seq_len = seq_len
+        self.pred_len = pred_len
+        self.num_features = num_features
+        self.use_nlinear = use_nlinear
+        self.cross_channel = cross_channel
+
+        self.decomposition = MovingAvgDecomp(kernel_size=kernel_size)
+
+        # 每个特征通道独立的线性层: weight [F, Pred_Len, Seq_Len], bias [F, Pred_Len]
+        self.seasonal_weight = nn.Parameter(torch.zeros(num_features, pred_len, seq_len))
+        self.seasonal_bias = nn.Parameter(torch.zeros(num_features, pred_len))
+        self.trend_weight = nn.Parameter(torch.zeros(num_features, pred_len, seq_len))
+        self.trend_bias = nn.Parameter(torch.zeros(num_features, pred_len))
+
+        if cross_channel:
+            self.channel_mix = nn.Linear(num_features, num_features)
+            nn.init.eye_(self.channel_mix.weight)
+            nn.init.zeros_(self.channel_mix.bias)
+
+    def forward(self, x):
+        # x: [Batch, Seq_Len, Features]
+        if self.use_nlinear:
+            seq_last = x[:, -1:, :]
+            x = x - seq_last
+
+        seasonal_init, trend_init = self.decomposition(x)
+        # [B, L, F] -> [B, F, L]
+        s = seasonal_init.permute(0, 2, 1)
+        t = trend_init.permute(0, 2, 1)
+
+        # bfl, fpl -> bfp
+        s_out = torch.einsum("bfl,fpl->bfp", s, self.seasonal_weight) + self.seasonal_bias
+        t_out = torch.einsum("bfl,fpl->bfp", t, self.trend_weight) + self.trend_bias
+
+        x_out = (s_out + t_out).permute(0, 2, 1)  # [B, P, F]
+        if self.cross_channel:
+            x_out = self.channel_mix(x_out)
+        if self.use_nlinear:
+            x_out = x_out + seq_last
+        return x_out
+
+
 class StockDataset(Dataset):
     def __init__(self, data, seq_len, pred_len):
         """

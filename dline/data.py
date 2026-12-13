@@ -39,10 +39,16 @@ def namedHistoryCandleSticks(data):
 def getEffectiveHistoryCandleSticks(data):
     data['date']=pd.to_datetime(data['ts'],unit='ms')
     return data[["date","open","high","low","close","volCcyQuote"]]
-def removeOverRecord(data,colName):
-    drop_index=[]
-    for i in range(0,len(data)):
-        if data[colName][i]>2*data[colName+'Rolling_Mean'][i] or data[colName][i]<0.5*data[colName+'Rolling_Mean'][i]:
-            drop_index.append(i)
-    data.drop(index=drop_index)
-    data.reset_index(drop=True)
+def removeOverRecord(data, colName, inplace=False):
+    drop_index = []
+    mean_col = colName + "Rolling_Mean"
+    for i in range(len(data)):
+        mean_val = data[mean_col].iloc[i]
+        val = data[colName].iloc[i]
+        if pd.notna(mean_val) and (val > 2 * mean_val or val < 0.5 * mean_val):
+            drop_index.append(data.index[i])
+    if inplace:
+        data.drop(index=drop_index, inplace=True)
+        data.reset_index(drop=True, inplace=True)
+        return data
+    return data.drop(index=drop_index).reset_index(drop=True)

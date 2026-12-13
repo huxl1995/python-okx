@@ -16,12 +16,11 @@ def meanAndStd(column: pd.Series) -> tuple[float, float]:
     return column.mean(), column.std()
 
 def rollingZScoreStand(df, windowSize, key):
-    # 3. 计算滚动的均值和标准差 (注意：closed='left' 严格防止时间穿越，即今天的数据不参与今天均值的计算)
+    # 3. 计算滚动的均值和标准差 (closed='right' 包含当前值)
     df[key+"Rolling_Mean"] = (
         df[key].rolling(window=windowSize, closed="right").mean()
     )
     df[key+"Rolling_Std"] = df[key].rolling(window=windowSize, closed="right").std()
-    removeOverRecord(df,key)
     # 4. 执行滚动 Z-Score 计算
     # 加 1e-8 防止复牌或横盘时标准差为 0 导致除以 0 报错
     df[key+"Scaled"] = (df[key] - df[key+"Rolling_Mean"]) / (
@@ -30,28 +29,17 @@ def rollingZScoreStand(df, windowSize, key):
     df.drop(key+"Rolling_Mean",axis=1,inplace=True)
     df.drop(key+"Rolling_Std",axis=1,inplace=True)
     return df
-def CSNStand(data,type,key):
+def CSNStand(data, type, key):
+    dates = pd.to_datetime(data[key])
     if type == Type.MONTH:
-        data[key + "MonthSin"]=0.0
-        data[key + "MonthCos"]=0.0
+        data[key + "MonthSin"] = np.sin(2 * np.pi * dates.dt.month / 12.0)
+        data[key + "MonthCos"] = np.cos(2 * np.pi * dates.dt.month / 12.0)
     elif type == Type.DAY:
-        data[key + "DaySin"]=0.0
-        data[key + "DayCos"]=0.0
+        data[key + "DaySin"] = np.sin(2 * np.pi * dates.dt.dayofweek / 7.0)
+        data[key + "DayCos"] = np.cos(2 * np.pi * dates.dt.dayofweek / 7.0)
     elif type == Type.HOUR:
-        data[key + "HourSin"]=0.0
-        data[key + "HourCos"]=0.0
-    i=0
-    for dataItem in data[key]:
-        if type==Type.MONTH:
-            data.loc[i,key+"MonthSin"] = np.sin(2 * np.pi * dataItem.month / 12.0)
-            data.loc[i,key+"MonthCos"] = np.cos(2 * np.pi * dataItem.month / 12.0)
-        elif type==Type.DAY:
-            data.loc[i,key + "DaySin"] = np.sin(2 * np.pi * dataItem.dayofweek / 5.0)
-            data.loc[i,key + "DayCos"] = np.cos(2 * np.pi * dataItem.dayofweek / 5.0)
-        elif type==Type.HOUR:
-            data.loc[i,key + "HourSin"] = np.sin(2 * np.pi * dataItem.hour / 5.0)
-            data.loc[i,key + "HourCos"] = np.cos(2 * np.pi * dataItem.hour / 5.0)
-        i+=1
+        data[key + "HourSin"] = np.sin(2 * np.pi * dates.dt.hour / 24.0)
+        data[key + "HourCos"] = np.cos(2 * np.pi * dates.dt.hour / 24.0)
     return data
 def LOGZSCOREStand(data,windowSize,key):
     data[key+"Log"]=np.log1p(data[key])
