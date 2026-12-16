@@ -405,7 +405,7 @@ def evaluate_suite(csv_path: str, seeds: list[int]):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="离线 Walk-Forward 多随机种子回测基准")
-    parser.add_argument("--csv", default=str(ROOT / "binanace/future/klines_12h_all.csv"))
+    parser.add_argument("--csv", default=str(ROOT / "binanace/future/klines_4h_all.csv"))
     parser.add_argument("--seeds", nargs="+", type=int, default=[37, 38, 39, 40, 41])
     args = parser.parse_args()
     evaluate_suite(args.csv, args.seeds)

@@ -47,11 +47,11 @@ price_precision = 1
 # 信号死区阈值：仅当预期收益率绝对值超过该阈值时才开/平仓（0.008 = ±0.8%），用于过滤弱噪声信号
 signal_threshold = 0.008
 # 开仓后自动挂出的固定止损单距离比例（0.10 = 10% 尾部保护止损 STOP_MARKET）
-stop_market_rate = 0.10
+stop_market_rate = 0.05
 # 止盈比例（仅当 use_take_profit = true 时生效）
-take_profit_rate = 0.16
+take_profit_rate = 0.1
 # 是否在开仓时同时挂 TAKE_PROFIT_MARKET 止盈单（false = 仅靠模型信号平仓与止损保护）
-use_take_profit = false
+use_take_profit = true
 # 吃单手续费率（Binance USDT-M 合约默认单边万 5 = 0.0005）
 trade_fee_rate = 0.0005
 
@@ -87,7 +87,7 @@ order_poll_interval_sec = 10
 # 限价单轮询最大重试次数（12 * 10s = 最多等待 120 秒，超时未成交自动撤单）
 order_poll_max_retries = 12
 # 实盘每日定时调度执行时间列表（本地时间 UTC+8，对应币安 12h K 线 00:00/12:00 UTC 收盘后 1 分钟）
-schedule_times = ["08:01", "20:01"]
+schedule_times = ["08:00:05", "20:00:05"]
 
 [simulation]
 # 历史模拟默认数据源："csv"（本地离线历史 CSV）或 "api"（从币安 API 拉取）
