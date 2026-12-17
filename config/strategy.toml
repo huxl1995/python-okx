@@ -39,7 +39,7 @@ seed = 38
 
 [trading]
 # 固定下单模式下为每次名义下单金额（USDT）；启用凯利模式时作为初始本金（USDT）
-notional_usdt = "2000"
+notional_usdt = "4000"
 # 合约下单数量最小步长精度（BTCUSDT 永续合约最小下单精度为 0.001）
 qty_step = "0.001"
 # 合约下单价格小数位精度（BTCUSDT 永续合约价格 tick 为 0.1，即 1 位小数）
