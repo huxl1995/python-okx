@@ -42,6 +42,12 @@ from dline.data_stand import (
     stand_features,
 )
 from dline.kelly import kelly_order_notional
+from dline.risk import (
+    check_carried_risk_exit,
+    check_close_breaches_trailing_stop,
+    compute_initial_risk_state,
+    update_trailing_risk_state,
+)
 from run.run_realtime_zscore import (
     CFG,
     INIT_EPOCHS,
@@ -70,8 +76,13 @@ from run.run_realtime_zscore import (
     SYMBOL,
     TAKE_PROFIT_RATE,
     TRADE_FEE_RATE,
+    TRAILING_STOP_RATE,
+    TRAILING_TP_ACTIVATION_RATE,
+    TRAILING_TP_CALLBACK_RATE,
     USE_KELLY,
     USE_TAKE_PROFIT,
+    USE_TRAILING_STOP,
+    USE_TRAILING_TAKE_PROFIT,
     WEIGHT_DECAY,
     WINDOW_SIZE,
     ZSCORE_FEATURE_COLUMNS,
@@ -289,6 +300,8 @@ def compute_summary_metrics(
     win_rate = float((trade_df["profit"] > 0).mean()) if n_trades > 0 else 0.0
     stop_count = int((trade_df["reason"] == "STOP_MARKET").sum()) if n_trades > 0 else 0
     tp_count = int((trade_df["reason"] == "TAKE_PROFIT_MARKET").sum()) if n_trades > 0 else 0
+    tsl_count = int((trade_df["reason"] == "TRAILING_STOP").sum()) if n_trades > 0 else 0
+    ttp_count = int((trade_df["reason"] == "TRAILING_TAKE_PROFIT").sum()) if n_trades > 0 else 0
     bh_ret = end_close / start_close - 1.0
 
     return {
@@ -306,6 +319,8 @@ def compute_summary_metrics(
         "win_rate": win_rate,
         "stop_count": stop_count,
         "tp_count": tp_count,
+        "trailing_stop_count": tsl_count,
+        "trailing_tp_count": ttp_count,
         "bh_ret": bh_ret,
     }
 
@@ -342,6 +357,11 @@ def simBTC(
     stop_market_rate: float = STOP_MARKET_RATE,
     take_profit_rate: float = TAKE_PROFIT_RATE,
     use_take_profit: bool = USE_TAKE_PROFIT,
+    use_trailing_stop: bool = USE_TRAILING_STOP,
+    trailing_stop_rate: float = TRAILING_STOP_RATE,
+    use_trailing_take_profit: bool = USE_TRAILING_TAKE_PROFIT,
+    trailing_tp_activation_rate: float = TRAILING_TP_ACTIVATION_RATE,
+    trailing_tp_callback_rate: float = TRAILING_TP_CALLBACK_RATE,
     price_precision: int = PRICE_PRECISION,
     trade_fee_rate: float = TRADE_FEE_RATE,
     seed: int = SEED,
@@ -374,8 +394,7 @@ def simBTC(
     clear_money = Decimal("0")
     quant = Decimal("0")
     entry_price: Decimal | None = None
-    stop_market_price: Decimal | None = None
-    take_profit_price: Decimal | None = None
+    risk_state: dict | None = None
     model_state = None
     entry_kelly_fraction = 1.0
 
@@ -388,12 +407,54 @@ def simBTC(
         if use_kelly
         else "OFF(fixed)"
     )
+    tsl_desc = f"ON({trailing_stop_rate:.1%})" if use_trailing_stop else "OFF"
+    ttp_desc = (
+        f"ON(act={trailing_tp_activation_rate:.1%}, cb={trailing_tp_callback_rate:.1%})"
+        if use_trailing_take_profit
+        else "OFF"
+    )
     print(
         f"开始历史模拟: mode={strategy_mode}, signal_mode={signal_mode}, limit={limit}, "
         f"threshold={signal_threshold}, capital={notional_usdt} USDT, kelly={kelly_desc}, "
-        f"stop_loss={stop_market_rate:.1%}, use_tp={use_take_profit}, bars={sim_start_idx}..{len(df)-1} "
+        f"stop_loss={stop_market_rate:.1%}, use_tp={use_take_profit}, "
+        f"trailing_sl={tsl_desc}, trailing_tp={ttp_desc}, bars={sim_start_idx}..{len(df)-1} "
         f"({df['date'].iloc[sim_start_idx]} -> {df['date'].iloc[-1]})"
     )
+
+    def _close_position_by_risk(exit_px_float: float, reason: str, bar_date_val) -> Decimal:
+        nonlocal quant, entry_price, risk_state, money, clear_money
+        stop_exec_dec = Decimal(str(round(exit_px_float, price_precision)))
+        chg_q = -quant
+        gross_profit = (stop_exec_dec - entry_price) * quant
+        entry_fee = abs(quant) * entry_price * fee_rate_dec
+        exit_fee = abs(chg_q) * stop_exec_dec * fee_rate_dec
+        net_profit = gross_profit - entry_fee - exit_fee
+
+        money -= chg_q * stop_exec_dec
+        if chg_q < 0:
+            clear_money -= chg_q * (Decimal("1") - fee_rate_dec) * stop_exec_dec
+        else:
+            clear_money -= chg_q * (Decimal("1") + fee_rate_dec) * stop_exec_dec
+
+        trade_notional = float(abs(quant) * entry_price)
+        return_pct = float(net_profit) / trade_notional if trade_notional > 0 else 0.0
+        trade_history.append({
+            "date": bar_date_val,
+            "side": "LONG" if quant > 0 else "SHORT",
+            "qty": float(abs(quant)),
+            "entry_price": float(entry_price),
+            "exit_price": float(stop_exec_dec),
+            "gross_profit": float(gross_profit),
+            "profit": float(net_profit),
+            "return_pct": return_pct,
+            "kelly_fraction": entry_kelly_fraction,
+            "reason": reason,
+        })
+
+        quant = Decimal("0")
+        entry_price = None
+        risk_state = None
+        return chg_q
 
     for num, idx in enumerate(range(sim_start_idx, len(df))):
         window_df = df.iloc[idx - limit + 1 : idx + 1].copy().reset_index(drop=True)
@@ -405,48 +466,32 @@ def simBTC(
         bar_close = float(bar["close"])
         current_close_dec = Decimal(str(bar_close))
 
-        # 1. 盘中检查 STOP_MARKET / TAKE_PROFIT_MARKET 是否已成交（在 scheduled dojob() 之前）
-        stop_exec_price, stop_reason = _check_intrabar_risk_order(
+        # 1. 盘中检查已生效的 STOP_MARKET / 移动止损 / 移动止盈 / TAKE_PROFIT_MARKET 是否触发
+        stop_change_quant = Decimal("0")
+        risk_exit = check_carried_risk_exit(
+            risk_state,
             bar_high=bar_high,
             bar_low=bar_low,
-            quant=quant,
-            stop_market_price=stop_market_price,
-            take_profit_price=take_profit_price,
             use_take_profit=use_take_profit,
         )
-        stop_change_quant = Decimal("0")
-        if stop_exec_price is not None and quant != 0:
-            stop_change_quant = -quant
-            gross_profit = (stop_exec_price - entry_price) * quant
-            entry_fee = abs(quant) * entry_price * fee_rate_dec
-            exit_fee = abs(stop_change_quant) * stop_exec_price * fee_rate_dec
-            net_profit = gross_profit - entry_fee - exit_fee
-
-            money -= stop_change_quant * stop_exec_price
-            if stop_change_quant < 0:
-                clear_money -= stop_change_quant * (Decimal("1") - fee_rate_dec) * stop_exec_price
-            else:
-                clear_money -= stop_change_quant * (Decimal("1") + fee_rate_dec) * stop_exec_price
-
-            trade_notional = float(abs(quant) * entry_price)
-            return_pct = float(net_profit) / trade_notional if trade_notional > 0 else 0.0
-            trade_history.append({
-                "date": bar_date,
-                "side": "LONG" if quant > 0 else "SHORT",
-                "qty": float(abs(quant)),
-                "entry_price": float(entry_price),
-                "exit_price": float(stop_exec_price),
-                "gross_profit": float(gross_profit),
-                "profit": float(net_profit),
-                "return_pct": return_pct,
-                "kelly_fraction": entry_kelly_fraction,
-                "reason": stop_reason,
-            })
-
-            quant = Decimal("0")
-            entry_price = None
-            stop_market_price = None
-            take_profit_price = None
+        if risk_exit is not None and quant != 0:
+            stop_change_quant = _close_position_by_risk(risk_exit.exit_price, risk_exit.reason, bar_date)
+        elif quant != 0 and risk_state is not None and (use_trailing_stop or use_trailing_take_profit):
+            # 1b. 若盘中未触及上一根延续的风控位，按当前 K 线极值单调收紧移动止损/移动止盈，并在收盘击穿时直接平仓
+            risk_state, _ = update_trailing_risk_state(
+                risk_state,
+                bar_high=bar_high,
+                bar_low=bar_low,
+                use_trailing_stop=use_trailing_stop,
+                trailing_stop_rate=trailing_stop_rate,
+                use_trailing_take_profit=use_trailing_take_profit,
+                trailing_tp_activation_rate=trailing_tp_activation_rate,
+                trailing_tp_callback_rate=trailing_tp_callback_rate,
+                price_precision=price_precision,
+            )
+            close_breach = check_close_breaches_trailing_stop(risk_state, current_close=bar_close)
+            if close_breach is not None:
+                stop_change_quant = _close_position_by_risk(bar_close, close_breach.reason, bar_date)
 
         # 2. 收盘调度等价逻辑：特征构建 + 训练预测 + 凯利金额计算 + state3 信号
         restored, current_close, model_state = predict_from_window(
@@ -531,17 +576,24 @@ def simBTC(
                 # 与 run/run_realtime_zscore.py 一致：平仓后清空保护单，绝不挂反向止损单
                 quant = Decimal("0")
                 entry_price = None
-                stop_market_price = None
-                take_profit_price = None
+                risk_state = None
             else:
                 entry_price = order_price
                 entry_kelly_fraction = bar_kelly_frac
-                if quant > 0:
-                    stop_market_price = Decimal(str(round(float(order_price) * (1.0 - stop_market_rate), price_precision)))
-                    take_profit_price = Decimal(str(round(float(order_price) * (1.0 + take_profit_rate), price_precision)))
-                else:
-                    stop_market_price = Decimal(str(round(float(order_price) * (1.0 + stop_market_rate), price_precision)))
-                    take_profit_price = Decimal(str(round(float(order_price) * (1.0 - take_profit_rate), price_precision)))
+                risk_state = compute_initial_risk_state(
+                    entry_price=float(order_price),
+                    signed_qty=float(quant),
+                    stop_market_rate=stop_market_rate,
+                    take_profit_rate=take_profit_rate,
+                    use_take_profit=use_take_profit,
+                    use_trailing_stop=use_trailing_stop,
+                    trailing_stop_rate=trailing_stop_rate,
+                    use_trailing_take_profit=use_trailing_take_profit,
+                    trailing_tp_activation_rate=trailing_tp_activation_rate,
+                    trailing_tp_callback_rate=trailing_tp_callback_rate,
+                    price_precision=price_precision,
+                    bar_date=str(bar_date),
+                )
 
         total_money = money + quant * current_close_dec
         total_clear_money = clear_money + quant * current_close_dec
@@ -599,7 +651,9 @@ def simBTC(
         f"初始本金: {float(notional_usdt):.2f} USDT | 毛盈利: {metrics['gross_pnl']:+.2f} | 净盈利(扣费): {metrics['net_pnl']:+.2f}\n"
         f"累计收益率: {metrics['total_return']:+.2%} | 年化收益率: {metrics['annual_return']:+.2%} | Buy&Hold: {metrics['bh_ret']:+.2%}\n"
         f"最大回撤: {metrics['max_drawdown']:.2%} | 夏普比率: {metrics['sharpe']:.2f} | 卡玛比率: {metrics['calmar']:.2f}\n"
-        f"平仓交易次数: {metrics['trades']} (止损 {metrics['stop_count']} 次, 止盈 {metrics['tp_count']} 次) | 胜率: {metrics['win_rate']:.1%}"
+        f"平仓交易次数: {metrics['trades']} "
+        f"(固定止损 {metrics['stop_count']} / 移动止损 {metrics['trailing_stop_count']} / "
+        f"固定止盈 {metrics['tp_count']} / 移动止盈 {metrics['trailing_tp_count']}) | 胜率: {metrics['win_rate']:.1%}"
     )
 
     return {
@@ -628,6 +682,11 @@ if __name__ == "__main__":
     parser.add_argument("--kelly-max", type=float, default=None, help="单次投入占总权益最大比例")
     parser.add_argument("--stop-loss", type=float, default=None)
     parser.add_argument("--use-tp", action="store_true", default=None)
+    parser.add_argument("--trailing-stop", action=argparse.BooleanOptionalAction, default=None, help="开关移动止损")
+    parser.add_argument("--trailing-stop-rate", type=float, default=None, help="移动止损回撤比例")
+    parser.add_argument("--trailing-tp", action=argparse.BooleanOptionalAction, default=None, help="开关移动止盈")
+    parser.add_argument("--trailing-tp-act", type=float, default=None, help="移动止盈激活涨幅阈值")
+    parser.add_argument("--trailing-tp-cb", type=float, default=None, help="移动止盈回撤平仓比例")
     parser.add_argument("--no-save", action="store_true", help="不写输出 CSV 文件")
     parser.add_argument("--verbose", action="store_true", default=None, help="打印每根 K 线详细日志")
     args = parser.parse_args()
@@ -668,6 +727,19 @@ if __name__ == "__main__":
         stop_market_rate=args.stop_loss if args.stop_loss is not None else runtime_cfg.stop_market_rate,
         take_profit_rate=runtime_cfg.take_profit_rate,
         use_take_profit=runtime_cfg.use_take_profit if args.use_tp is None else args.use_tp,
+        use_trailing_stop=runtime_cfg.use_trailing_stop if args.trailing_stop is None else args.trailing_stop,
+        trailing_stop_rate=(
+            args.trailing_stop_rate if args.trailing_stop_rate is not None else runtime_cfg.trailing_stop_rate
+        ),
+        use_trailing_take_profit=(
+            runtime_cfg.use_trailing_take_profit if args.trailing_tp is None else args.trailing_tp
+        ),
+        trailing_tp_activation_rate=(
+            args.trailing_tp_act if args.trailing_tp_act is not None else runtime_cfg.trailing_tp_activation_rate
+        ),
+        trailing_tp_callback_rate=(
+            args.trailing_tp_cb if args.trailing_tp_cb is not None else runtime_cfg.trailing_tp_callback_rate
+        ),
         price_precision=runtime_cfg.price_precision,
         trade_fee_rate=runtime_cfg.trade_fee_rate,
         seed=runtime_cfg.seed,

@@ -49,6 +49,11 @@ class StrategyConfig:
     stop_market_rate: float
     take_profit_rate: float
     use_take_profit: bool
+    use_trailing_stop: bool
+    trailing_stop_rate: float
+    use_trailing_take_profit: bool
+    trailing_tp_activation_rate: float
+    trailing_tp_callback_rate: float
     trade_fee_rate: float
 
     # [kelly]
@@ -123,6 +128,11 @@ def load_strategy_config(config_path: Path | str | None = None) -> StrategyConfi
         stop_market_rate=float(trading.get("stop_market_rate", 0.10)),
         take_profit_rate=float(trading.get("take_profit_rate", 0.16)),
         use_take_profit=bool(trading.get("use_take_profit", False)),
+        use_trailing_stop=bool(trading.get("use_trailing_stop", False)),
+        trailing_stop_rate=float(trading.get("trailing_stop_rate", 0.12)),
+        use_trailing_take_profit=bool(trading.get("use_trailing_take_profit", False)),
+        trailing_tp_activation_rate=float(trading.get("trailing_tp_activation_rate", 0.10)),
+        trailing_tp_callback_rate=float(trading.get("trailing_tp_callback_rate", 0.04)),
         trade_fee_rate=float(trading.get("trade_fee_rate", 0.0005)),
         # [kelly]
         use_kelly=bool(kelly.get("use_kelly", True)),
@@ -162,5 +172,14 @@ def load_strategy_config(config_path: Path | str | None = None) -> StrategyConfi
         raise ValueError("kelly_fraction must be > 0")
     if cfg.kelly_min_fraction < 0 or cfg.kelly_max_fraction < cfg.kelly_min_fraction:
         raise ValueError("Require 0 <= kelly_min_fraction <= kelly_max_fraction")
+    if cfg.stop_market_rate < 0:
+        raise ValueError("stop_market_rate must be >= 0")
+    if cfg.use_trailing_stop and not (0.0 < cfg.trailing_stop_rate < 1.0):
+        raise ValueError("trailing_stop_rate must be in (0, 1) when use_trailing_stop is True")
+    if cfg.use_trailing_take_profit:
+        if cfg.trailing_tp_activation_rate <= 0:
+            raise ValueError("trailing_tp_activation_rate must be > 0 when use_trailing_take_profit is True")
+        if not (0.0 < cfg.trailing_tp_callback_rate < 1.0):
+            raise ValueError("trailing_tp_callback_rate must be in (0, 1) when use_trailing_take_profit is True")
 
     return cfg

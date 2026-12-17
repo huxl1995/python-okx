@@ -28,7 +28,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(DLINE_DIR))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from binanace.future.account import get_margin_balance, get_position_amt
+from binanace.future.account import get_margin_balance, get_position_amt, get_position_info
 from binanace.future.future_klines import fetch_klines
 from binanace.future.trade import (
     cancel_all_algo_open_orders,
@@ -51,6 +51,11 @@ from dline.kelly import (
     load_kelly_history,
     load_open_position_state,
     save_open_position_state,
+)
+from dline.risk import (
+    advance_trailing_risk_over_bars,
+    check_close_breaches_trailing_stop,
+    compute_initial_risk_state,
 )
 
 logging.basicConfig(
@@ -84,9 +89,14 @@ NOTIONAL_USDT = CFG.notional_usdt                # 固定下单名义金额 / �
 QTY_STEP = CFG.qty_step                          # 合约下单数量最小步长
 PRICE_PRECISION = CFG.price_precision            # 合约下单价格小数精度
 SIGNAL_THRESHOLD = CFG.signal_threshold          # 信号死区阈值（过滤微小波动）
-STOP_MARKET_RATE = CFG.stop_market_rate          # 开仓后挂单止损比例
-TAKE_PROFIT_RATE = CFG.take_profit_rate          # 止盈比例（仅 use_take_profit=True 时生效）
-USE_TAKE_PROFIT = CFG.use_take_profit            # 是否挂止盈单
+STOP_MARKET_RATE = CFG.stop_market_rate          # 开仓后初始止损比例
+TAKE_PROFIT_RATE = CFG.take_profit_rate          # 固定止盈比例（仅 use_take_profit=True 时生效）
+USE_TAKE_PROFIT = CFG.use_take_profit            # 是否挂固定止盈单
+USE_TRAILING_STOP = CFG.use_trailing_stop        # 是否启用移动止损
+TRAILING_STOP_RATE = CFG.trailing_stop_rate      # 移动止损回撤比例
+USE_TRAILING_TAKE_PROFIT = CFG.use_trailing_take_profit  # 是否启用移动止盈
+TRAILING_TP_ACTIVATION_RATE = CFG.trailing_tp_activation_rate
+TRAILING_TP_CALLBACK_RATE = CFG.trailing_tp_callback_rate
 TRADE_FEE_RATE = CFG.trade_fee_rate              # 单边吃单手续费率
 
 # 凯利公式仓位管理参数
@@ -217,6 +227,110 @@ def _wait_for_position_fill(
     return latest
 
 
+def _place_protection_orders(
+    symbol: str,
+    signed_quant: Decimal,
+    entry_price: float,
+    *,
+    stop_price: float | None,
+    take_profit_price: float | None,
+    cfg: StrategyConfig,
+    algo_order_fn=new_algo_order,
+    place_trailing_tp: bool = True,
+) -> dict:
+    """为当前持仓挂出 STOP_MARKET、可选 TAKE_PROFIT_MARKET 与币安原生 TRAILING_STOP_MARKET（移动止盈）。"""
+    stop_side = "SELL" if signed_quant > 0 else "BUY"
+    if stop_price is not None:
+        algo_order_fn(symbol, "STOP_MARKET", stop_side, stop_price)
+    if cfg.use_take_profit and take_profit_price is not None:
+        algo_order_fn(symbol, "TAKE_PROFIT_MARKET", stop_side, take_profit_price)
+
+    trailing_tp_placed = False
+    ttp_activate_price = None
+    if place_trailing_tp and cfg.use_trailing_take_profit and cfg.trailing_tp_callback_rate > 0:
+        callback_pct = round(cfg.trailing_tp_callback_rate * 100.0, 1)
+        if 0.1 <= callback_pct <= 5.0:
+            raw_act = (
+                entry_price * (1.0 + cfg.trailing_tp_activation_rate)
+                if signed_quant > 0
+                else entry_price * (1.0 - cfg.trailing_tp_activation_rate)
+            )
+            ttp_activate_price = round(raw_act, cfg.price_precision)
+            algo_order_fn(
+                symbol,
+                "TRAILING_STOP_MARKET",
+                stop_side,
+                None,
+                quantity=float(abs(signed_quant)),
+                reduce_only="true",
+                activate_price=ttp_activate_price,
+                callback_rate=callback_pct,
+            )
+            trailing_tp_placed = True
+        else:
+            logger.warning(
+                "trailing_tp_callback_rate=%.2f%% exceeds Binance TRAILING_STOP_MARKET [0.1%%, 5.0%%] limit; "
+                "using 12h close-bar STOP_MARKET ratcheting instead.",
+                callback_pct,
+            )
+
+    return {
+        "stop_side": stop_side,
+        "stop_price": stop_price,
+        "take_profit_price": take_profit_price if cfg.use_take_profit else None,
+        "trailing_tp_placed": trailing_tp_placed,
+        "trailing_tp_activate_price": ttp_activate_price,
+    }
+
+
+def _sync_trailing_stop_on_exchange(
+    symbol: str,
+    signed_quant: Decimal,
+    risk_state: dict,
+    *,
+    cfg: StrategyConfig,
+    dry_run: bool = False,
+    cancel_algo_fn=cancel_all_algo_open_orders,
+    algo_order_fn=new_algo_order,
+) -> dict:
+    """持仓中检测到移动止损/止盈位收紧时，撤换交易所条件单并保持移动止盈保护。"""
+    stop_price = risk_state.get("stop_price")
+    entry_price = float(risk_state["entry_price"])
+    tp_price = risk_state.get("take_profit_price")
+    if dry_run:
+        logger.info(
+            "[DRY-RUN] Tighten trailing stop for %s pos=%s -> stop=%.2f (best=%.2f, ttp_active=%s)",
+            symbol,
+            signed_quant,
+            stop_price or 0.0,
+            risk_state.get("best_price", entry_price),
+            risk_state.get("trailing_tp_active", False),
+        )
+        return {"action": "DRY_RUN_TRAILING_UPDATE", "stop_price": stop_price}
+
+    cancel_algo_fn(symbol)
+    # 若移动止盈已在 K 线级别激活并写入更高的 stop_price，无需再以原激活价重挂低位激活单
+    keep_native_ttp = not bool(risk_state.get("trailing_tp_active", False))
+    prot = _place_protection_orders(
+        symbol,
+        signed_quant,
+        entry_price,
+        stop_price=stop_price,
+        take_profit_price=tp_price,
+        cfg=cfg,
+        algo_order_fn=algo_order_fn,
+        place_trailing_tp=keep_native_ttp,
+    )
+    logger.info(
+        "Updated trailing STOP_MARKET %s @ %.2f (best=%.2f, ttp_active=%s)",
+        prot["stop_side"],
+        stop_price or 0.0,
+        risk_state.get("best_price", entry_price),
+        risk_state.get("trailing_tp_active", False),
+    )
+    return {"action": "TRAILING_UPDATED", **prot}
+
+
 def execute_trade_plan(
     symbol: str,
     quant: Decimal,
@@ -293,33 +407,42 @@ def execute_trade_plan(
             "order_price": order_price,
         }
 
-    # 5. 开仓场景：按实际持仓方向挂 STOP_MARKET 保护单
+    # 5. 开仓场景：按实际持仓方向挂 STOP_MARKET / 可选 TAKE_PROFIT_MARKET / 原生 TRAILING_STOP_MARKET
     if actual_quant > 0:
-        stop_side = "SELL"
         stop_price = round(order_price * (1.0 - cfg.stop_market_rate), cfg.price_precision)
         tp_price = round(order_price * (1.0 + cfg.take_profit_rate), cfg.price_precision)
     else:
-        stop_side = "BUY"
         stop_price = round(order_price * (1.0 + cfg.stop_market_rate), cfg.price_precision)
         tp_price = round(order_price * (1.0 - cfg.take_profit_rate), cfg.price_precision)
 
-    algo_order_fn(symbol, "STOP_MARKET", stop_side, stop_price)
-    if cfg.use_take_profit:
-        algo_order_fn(symbol, "TAKE_PROFIT_MARKET", stop_side, tp_price)
+    prot = _place_protection_orders(
+        symbol,
+        actual_quant,
+        order_price,
+        stop_price=stop_price,
+        take_profit_price=tp_price,
+        cfg=cfg,
+        algo_order_fn=algo_order_fn,
+        place_trailing_tp=True,
+    )
 
     logger.info(
-        "Opened %s position=%s @ %.2f, placed STOP_MARKET %s @ %.2f",
+        "Opened %s position=%s @ %.2f, placed STOP_MARKET %s @ %.2f%s",
         "LONG" if actual_quant > 0 else "SHORT",
         actual_quant,
         order_price,
-        stop_side,
+        prot["stop_side"],
         stop_price,
+        f", TRAILING_STOP_MARKET activate @ {prot['trailing_tp_activate_price']}" if prot["trailing_tp_placed"] else "",
     )
     return {
         "action": "OPENED",
         "actual_quant": actual_quant,
         "stop_placed": True,
         "stop_price": stop_price,
+        "take_profit_price": prot["take_profit_price"],
+        "trailing_tp_placed": prot["trailing_tp_placed"],
+        "trailing_tp_activate_price": prot["trailing_tp_activate_price"],
         "order_price": order_price,
     }
 
@@ -499,11 +622,12 @@ def dojob(
     use_live_balance: bool | None = None,
     cfg: StrategyConfig = CFG,
 ):
-    """单次收盘调度作业：拉取已收盘 K 线 -> 训练预测 -> 凯利仓位计算 -> 执行下单与风控。"""
+    """单次收盘调度作业：拉取已收盘 K 线 -> 同步盘中平仓/移动止盈止损 -> 训练预测 -> 凯利仓位 -> 下单与挂单。"""
     model_path, kelly_history_path, kelly_state_path = _runtime_paths(cfg)
     effective_use_kelly = cfg.use_kelly if use_kelly is None else use_kelly
     effective_kelly_mode = cfg.kelly_mode if kelly_mode is None else kelly_mode
     effective_live_bal = cfg.use_live_balance if use_live_balance is None else use_live_balance
+    track_risk_state = effective_use_kelly or cfg.use_trailing_stop or cfg.use_trailing_take_profit
 
     kline_df = fetch_klines(
         symbol=cfg.symbol,
@@ -517,14 +641,16 @@ def dojob(
         return None
 
     restored, current_close = _train_and_predict(kline_df, cfg=cfg, model_path=model_path)
-    quant = Decimal(str(get_position_amt(cfg.symbol)))
+    pos_info = get_position_info(cfg.symbol)
+    quant = Decimal(str(pos_info.get("position_amt", 0.0)))
     bar_date = str(kline_df["date"].iloc[-1])
 
-    # 若盘中已被 STOP_MARKET 或人工平仓，同步补录至凯利历史并清除持仓状态
-    if effective_use_kelly and not dry_run:
-        open_state = load_open_position_state(kelly_state_path)
-        if open_state is not None and quant == 0:
-            est_exit = float(open_state.get("stop_price") or current_close)
+    open_state = load_open_position_state(kelly_state_path)
+
+    # 若盘中已被 STOP_MARKET / TRAILING_STOP_MARKET / TAKE_PROFIT_MARKET 或人工平仓，清理状态并记录凯利历史
+    if open_state is not None and quant == 0 and not dry_run:
+        est_exit = float(open_state.get("stop_price") or current_close)
+        if effective_use_kelly:
             _record_closed_trade(
                 open_state,
                 est_exit,
@@ -533,7 +659,53 @@ def dojob(
                 history_path=kelly_history_path,
                 fee_rate=cfg.trade_fee_rate,
             )
-            save_open_position_state(kelly_state_path, None)
+        save_open_position_state(kelly_state_path, None)
+        open_state = None
+
+    # 若当前有持仓且需要跟踪移动止盈止损：补建或按新收盘 K 线更新极值与收紧后的止损位
+    trailing_breach = None
+    trailing_tightened = False
+    if quant != 0 and track_risk_state:
+        if open_state is None or abs(float(open_state.get("signed_qty", 0.0)) - float(quant)) > 1e-9:
+            fallback_entry = float(pos_info.get("entry_price") or current_close)
+            open_state = compute_initial_risk_state(
+                entry_price=fallback_entry,
+                signed_qty=float(quant),
+                stop_market_rate=cfg.stop_market_rate,
+                take_profit_rate=cfg.take_profit_rate,
+                use_take_profit=cfg.use_take_profit,
+                use_trailing_stop=cfg.use_trailing_stop,
+                trailing_stop_rate=cfg.trailing_stop_rate,
+                use_trailing_take_profit=cfg.use_trailing_take_profit,
+                trailing_tp_activation_rate=cfg.trailing_tp_activation_rate,
+                trailing_tp_callback_rate=cfg.trailing_tp_callback_rate,
+                price_precision=cfg.price_precision,
+                bar_date=bar_date,
+            )
+
+        last_processed = open_state.get("last_trailing_bar_date")
+        if last_processed:
+            unprocessed_df = kline_df[kline_df["date"].astype(str) > str(last_processed)]
+        else:
+            unprocessed_df = kline_df.iloc[-1:]
+
+        if not unprocessed_df.empty and (cfg.use_trailing_stop or cfg.use_trailing_take_profit):
+            bars = [(float(r["high"]), float(r["low"])) for _, r in unprocessed_df.iterrows()]
+            open_state, trailing_tightened = advance_trailing_risk_over_bars(
+                open_state,
+                bars,
+                use_trailing_stop=cfg.use_trailing_stop,
+                trailing_stop_rate=cfg.trailing_stop_rate,
+                use_trailing_take_profit=cfg.use_trailing_take_profit,
+                trailing_tp_activation_rate=cfg.trailing_tp_activation_rate,
+                trailing_tp_callback_rate=cfg.trailing_tp_callback_rate,
+                price_precision=cfg.price_precision,
+            )
+            open_state["last_trailing_bar_date"] = bar_date
+            if not dry_run:
+                save_open_position_state(kelly_state_path, open_state)
+
+        trailing_breach = check_close_breaches_trailing_stop(open_state, current_close=current_close)
 
     order_notional, _ = resolve_order_notional(
         use_kelly=effective_use_kelly,
@@ -551,16 +723,28 @@ def dojob(
     )
 
     mode = "horizon" if cfg.strategy_mode in ("return_ridge", "return_dlinear") else "minmax"
-    change_quant = state3(
-        restored,
-        quant,
-        current_close,
-        threshold=cfg.signal_threshold,
-        notional=order_notional,
-        signal_mode=mode,
-        pred_len=cfg.pred_len,
-        qty_step=cfg.qty_step,
-    )
+    close_reason = "SIGNAL"
+    if trailing_breach is not None and quant != 0:
+        logger.info(
+            "Trailing exit triggered at bar close (reason=%s, close=%.2f, stop_price=%.2f); closing %s.",
+            trailing_breach.reason,
+            current_close,
+            open_state.get("stop_price") or 0.0,
+            quant,
+        )
+        change_quant = -quant
+        close_reason = trailing_breach.reason
+    else:
+        change_quant = state3(
+            restored,
+            quant,
+            current_close,
+            threshold=cfg.signal_threshold,
+            notional=order_notional,
+            signal_mode=mode,
+            pred_len=cfg.pred_len,
+            qty_step=cfg.qty_step,
+        )
 
     plan_res = execute_trade_plan(
         symbol=cfg.symbol,
@@ -571,32 +755,50 @@ def dojob(
         cfg=cfg,
     )
 
-    if effective_use_kelly and not dry_run and plan_res:
+    # 若继续持仓（change_quant == 0）且本周期收紧了移动止损/止盈位，则更新交易所条件单
+    if quant != 0 and change_quant == 0 and trailing_tightened and open_state is not None:
+        sync_res = _sync_trailing_stop_on_exchange(
+            cfg.symbol,
+            quant,
+            open_state,
+            cfg=cfg,
+            dry_run=dry_run,
+        )
+        if isinstance(plan_res, dict):
+            plan_res["trailing_sync"] = sync_res
+
+    if track_risk_state and not dry_run and plan_res:
         action = plan_res.get("action")
         if action == "CLOSED":
-            open_state = load_open_position_state(kelly_state_path)
-            if open_state is not None:
+            if effective_use_kelly and open_state is not None:
                 _record_closed_trade(
                     open_state,
                     float(plan_res.get("order_price", current_close)),
                     bar_date,
-                    reason="SIGNAL",
+                    reason=close_reason,
                     history_path=kelly_history_path,
                     fee_rate=cfg.trade_fee_rate,
                 )
             save_open_position_state(kelly_state_path, None)
         elif action == "OPENED":
             actual_q = float(plan_res["actual_quant"])
-            save_open_position_state(
-                kelly_state_path,
-                {
-                    "date": bar_date,
-                    "signed_qty": actual_q,
-                    "qty": abs(actual_q),
-                    "entry_price": float(plan_res.get("order_price", current_close)),
-                    "stop_price": plan_res.get("stop_price"),
-                },
+            new_state = compute_initial_risk_state(
+                entry_price=float(plan_res.get("order_price", current_close)),
+                signed_qty=actual_q,
+                stop_market_rate=cfg.stop_market_rate,
+                take_profit_rate=cfg.take_profit_rate,
+                use_take_profit=cfg.use_take_profit,
+                use_trailing_stop=cfg.use_trailing_stop,
+                trailing_stop_rate=cfg.trailing_stop_rate,
+                use_trailing_take_profit=cfg.use_trailing_take_profit,
+                trailing_tp_activation_rate=cfg.trailing_tp_activation_rate,
+                trailing_tp_callback_rate=cfg.trailing_tp_callback_rate,
+                price_precision=cfg.price_precision,
+                bar_date=bar_date,
             )
+            new_state["last_trailing_bar_date"] = bar_date
+            new_state["trailing_tp_algo_placed"] = bool(plan_res.get("trailing_tp_placed", False))
+            save_open_position_state(kelly_state_path, new_state)
 
     return plan_res
 

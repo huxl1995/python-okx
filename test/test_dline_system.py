@@ -1,3 +1,4 @@
+from dataclasses import replace
 import tempfile
 import unittest
 from decimal import Decimal
@@ -21,10 +22,18 @@ from dline.kelly import (
     compute_kelly_fraction,
     kelly_order_notional,
     load_kelly_history,
+    load_open_position_state,
+)
+from dline.risk import (
+    advance_trailing_risk_over_bars,
+    check_carried_risk_exit,
+    check_close_breaches_trailing_stop,
+    compute_initial_risk_state,
+    update_trailing_risk_state,
 )
 from dline.stand import CSNStand, Type
 from example.backtest_walkforward import BacktestConfig, run_single_backtest
-from example.run_realtime_zscore import _check_intrabar_risk_order, predict_from_window, simBTC
+from example.run_realtime_zscore import predict_from_window, simBTC
 import run.run_realtime_zscore as live_runner
 from run.run_realtime_zscore import execute_trade_plan, state3, symmetric_order_qty
 
@@ -185,24 +194,65 @@ class TestLiveTradingSafety(unittest.TestCase):
 
     def test_opening_position_places_matching_stop_order(self):
         algo_calls = []
+        base_cfg = load_strategy_config(DEFAULT_CONFIG_PATH)
+
+        # 1. 仅开启固定止损，不开启固定止盈与移动止盈 -> 仅下 1 笔 STOP_MARKET
+        cfg_sl_only = replace(base_cfg, use_take_profit=False, use_trailing_take_profit=False, stop_market_rate=0.10)
         res = execute_trade_plan(
             symbol="BTCUSDT",
             quant=Decimal("0"),
             change_quant=Decimal("0.05"),
             close_price=70000.0,
+            cfg=cfg_sl_only,
             cancel_open_fn=lambda s: True,
             cancel_algo_fn=lambda s: True,
             limit_order_fn=lambda s, side, q, p: {"orderId": 2},
-            algo_order_fn=lambda s, t, side, tp: algo_calls.append((s, t, side, tp)),
+            algo_order_fn=lambda s, t, side, tp=None, **kw: algo_calls.append((s, t, side, tp, kw)),
             get_pos_fn=lambda s: Decimal("0.05"),
             sleep_fn=lambda _: None,
         )
         self.assertEqual(res["action"], "OPENED")
         self.assertTrue(res["stop_placed"])
+        self.assertFalse(res["trailing_tp_placed"])
         self.assertEqual(len(algo_calls), 1)
         self.assertEqual(algo_calls[0][1], "STOP_MARKET")
         self.assertEqual(algo_calls[0][2], "SELL")
-        self.assertLess(algo_calls[0][3], 70000.0)
+        self.assertEqual(algo_calls[0][3], 63000.0)
+
+        # 2. 同时开启移动止盈（回调 4% <= Binance 5% 限制）-> 挂 STOP_MARKET + TRAILING_STOP_MARKET
+        algo_calls_ttp = []
+        cfg_ttp = replace(
+            base_cfg,
+            use_take_profit=False,
+            use_trailing_take_profit=True,
+            trailing_tp_activation_rate=0.10,
+            trailing_tp_callback_rate=0.04,
+            stop_market_rate=0.10,
+        )
+        res_ttp = execute_trade_plan(
+            symbol="BTCUSDT",
+            quant=Decimal("0"),
+            change_quant=Decimal("-0.04"),
+            close_price=70000.0,
+            cfg=cfg_ttp,
+            cancel_open_fn=lambda s: True,
+            cancel_algo_fn=lambda s: True,
+            limit_order_fn=lambda s, side, q, p: {"orderId": 3},
+            algo_order_fn=lambda s, t, side, tp=None, **kw: algo_calls_ttp.append((s, t, side, tp, kw)),
+            get_pos_fn=lambda s: Decimal("-0.04"),
+            sleep_fn=lambda _: None,
+        )
+        self.assertEqual(res_ttp["action"], "OPENED")
+        self.assertTrue(res_ttp["trailing_tp_placed"])
+        self.assertEqual(len(algo_calls_ttp), 2)
+        self.assertEqual(algo_calls_ttp[0][1], "STOP_MARKET")
+        self.assertEqual(algo_calls_ttp[0][2], "BUY")
+        self.assertEqual(algo_calls_ttp[0][3], 77000.0)
+        self.assertEqual(algo_calls_ttp[1][1], "TRAILING_STOP_MARKET")
+        self.assertEqual(algo_calls_ttp[1][2], "BUY")
+        self.assertEqual(algo_calls_ttp[1][4]["activate_price"], 63000.0)
+        self.assertEqual(algo_calls_ttp[1][4]["callback_rate"], 4.0)
+        self.assertEqual(algo_calls_ttp[1][4]["reduce_only"], "true")
 
     def test_unfilled_order_cancels_cleanly_without_stop(self):
         algo_calls = []
@@ -266,28 +316,27 @@ class TestExampleLiveStrategyParity(unittest.TestCase):
 
     def test_intrabar_stop_market_and_tp_toggle(self):
         # 多头触发止损
-        px, reason = _check_intrabar_risk_order(
-            bar_high=51000.0,
-            bar_low=44900.0,
-            quant=Decimal("0.04"),
-            stop_market_price=Decimal("45000.0"),
-            take_profit_price=Decimal("58000.0"),
+        long_state = compute_initial_risk_state(
+            entry_price=50000.0,
+            signed_qty=0.04,
+            stop_market_rate=0.10,
+            take_profit_rate=0.16,
             use_take_profit=False,
+            use_trailing_stop=False,
+            trailing_stop_rate=0.12,
+            use_trailing_take_profit=False,
+            trailing_tp_activation_rate=0.10,
+            trailing_tp_callback_rate=0.04,
+            price_precision=1,
         )
-        self.assertEqual(px, Decimal("45000.0"))
-        self.assertEqual(reason, "STOP_MARKET")
+        ev = check_carried_risk_exit(long_state, bar_high=51000.0, bar_low=44900.0, use_take_profit=False)
+        self.assertIsNotNone(ev)
+        self.assertEqual(ev.exit_price, 45000.0)
+        self.assertEqual(ev.reason, "STOP_MARKET")
 
-        # USE_TAKE_PROFIT=False 时不触发止盈
-        px_no_tp, reason_no_tp = _check_intrabar_risk_order(
-            bar_high=59000.0,
-            bar_low=49000.0,
-            quant=Decimal("0.04"),
-            stop_market_price=Decimal("45000.0"),
-            take_profit_price=Decimal("58000.0"),
-            use_take_profit=False,
-        )
-        self.assertIsNone(px_no_tp)
-        self.assertIsNone(reason_no_tp)
+        # USE_TAKE_PROFIT=False 时不触发固定止盈
+        ev_no_tp = check_carried_risk_exit(long_state, bar_high=59000.0, bar_low=49000.0, use_take_profit=False)
+        self.assertIsNone(ev_no_tp)
 
     def test_example_simbtc_offline_csv_smoke(self):
         df = _make_sample_klines(130)
@@ -448,6 +497,190 @@ class TestStrategyConfigLoader(unittest.TestCase):
             bad_path.write_text('[market]\nlimit = 10\n', encoding="utf-8")
             with self.assertRaises(ValueError):
                 load_strategy_config(bad_path)
+
+            bad_trailing = Path(tmpdir) / "bad_trailing.toml"
+            bad_trailing.write_text(
+                '[trading]\nuse_trailing_take_profit = true\ntrailing_tp_callback_rate = 1.5\n',
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError):
+                load_strategy_config(bad_trailing)
+
+
+class TestTrailingStopAndTakeProfit(unittest.TestCase):
+    def test_long_trailing_stop_and_trailing_take_profit_lifecycle(self):
+        # 入场 100.0，初始 SL=10% (90.0)，TSL=12%，TTP(act=+10%, cb=4%)
+        state = compute_initial_risk_state(
+            entry_price=100.0,
+            signed_qty=1.0,
+            stop_market_rate=0.10,
+            take_profit_rate=0.16,
+            use_take_profit=False,
+            use_trailing_stop=True,
+            trailing_stop_rate=0.12,
+            use_trailing_take_profit=True,
+            trailing_tp_activation_rate=0.10,
+            trailing_tp_callback_rate=0.04,
+            price_precision=2,
+        )
+        self.assertEqual(state["stop_price"], 90.0)
+        self.assertFalse(state["trailing_tp_active"])
+
+        # Bar 1: 上涨至 108 (<110 未激活 TTP)，TSL = 108*(1-0.12)=95.04 > 90.0 -> 上移
+        state, tightened1 = update_trailing_risk_state(
+            state,
+            bar_high=108.0,
+            bar_low=99.0,
+            use_trailing_stop=True,
+            trailing_stop_rate=0.12,
+            use_trailing_take_profit=True,
+            trailing_tp_activation_rate=0.10,
+            trailing_tp_callback_rate=0.04,
+            price_precision=2,
+        )
+        self.assertTrue(tightened1)
+        self.assertFalse(state["trailing_tp_active"])
+        self.assertAlmostEqual(state["stop_price"], 95.04, places=2)
+
+        # Bar 2: 回落至 high=102，止损只能上移不能下移（仍为 95.04）
+        state, tightened2 = update_trailing_risk_state(
+            state,
+            bar_high=102.0,
+            bar_low=97.0,
+            use_trailing_stop=True,
+            trailing_stop_rate=0.12,
+            use_trailing_take_profit=True,
+            trailing_tp_activation_rate=0.10,
+            trailing_tp_callback_rate=0.04,
+            price_precision=2,
+        )
+        self.assertFalse(tightened2)
+        self.assertAlmostEqual(state["stop_price"], 95.04, places=2)
+
+        # Bar 3: 冲高至 120 (>= 110 激活 TTP)，回撤 4% -> 120*0.96 = 115.20
+        state, tightened3 = update_trailing_risk_state(
+            state,
+            bar_high=120.0,
+            bar_low=101.0,
+            use_trailing_stop=True,
+            trailing_stop_rate=0.12,
+            use_trailing_take_profit=True,
+            trailing_tp_activation_rate=0.10,
+            trailing_tp_callback_rate=0.04,
+            price_precision=2,
+        )
+        self.assertTrue(tightened3)
+        self.assertTrue(state["trailing_tp_active"])
+        self.assertAlmostEqual(state["stop_price"], 115.20, places=2)
+
+        # 若收盘直接跌破 115.20 -> 收盘风控检测触发 TRAILING_TAKE_PROFIT
+        breach = check_close_breaches_trailing_stop(state, current_close=114.5)
+        self.assertIsNotNone(breach)
+        self.assertEqual(breach.reason, "TRAILING_TAKE_PROFIT")
+
+        # 若次日盘中跌破 115.20 -> 盘中触发 TRAILING_TAKE_PROFIT，止盈价 115.20
+        intrabar = check_carried_risk_exit(state, bar_high=118.0, bar_low=114.8, use_take_profit=False)
+        self.assertIsNotNone(intrabar)
+        self.assertEqual(intrabar.exit_price, 115.20)
+        self.assertEqual(intrabar.reason, "TRAILING_TAKE_PROFIT")
+
+    def test_short_trailing_stop_tightens_downward_monotonically(self):
+        state = compute_initial_risk_state(
+            entry_price=100.0,
+            signed_qty=-1.0,
+            stop_market_rate=0.10,
+            take_profit_rate=0.16,
+            use_take_profit=False,
+            use_trailing_stop=True,
+            trailing_stop_rate=0.12,
+            use_trailing_take_profit=True,
+            trailing_tp_activation_rate=0.10,
+            trailing_tp_callback_rate=0.04,
+            price_precision=2,
+        )
+        self.assertEqual(state["stop_price"], 110.0)
+
+        # 空头跌至 80（浮盈 +20% >= 10% 激活 TTP），回撤 4% -> 80*1.04 = 83.20
+        state, tightened = advance_trailing_risk_over_bars(
+            state,
+            bars=[(98.0, 91.0), (92.0, 80.0)],
+            use_trailing_stop=True,
+            trailing_stop_rate=0.12,
+            use_trailing_take_profit=True,
+            trailing_tp_activation_rate=0.10,
+            trailing_tp_callback_rate=0.04,
+            price_precision=2,
+        )
+        self.assertTrue(tightened)
+        self.assertTrue(state["trailing_tp_active"])
+        self.assertAlmostEqual(state["stop_price"], 83.20, places=2)
+
+        ev = check_carried_risk_exit(state, bar_high=84.0, bar_low=81.0, use_take_profit=False)
+        self.assertIsNotNone(ev)
+        self.assertEqual(ev.exit_price, 83.20)
+        self.assertEqual(ev.reason, "TRAILING_TAKE_PROFIT")
+
+    def test_live_sync_trailing_stop_and_breach_exit_behavior(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            base_cfg = load_strategy_config(DEFAULT_CONFIG_PATH)
+            test_cfg = replace(
+                base_cfg,
+                use_kelly=True,
+                use_trailing_stop=True,
+                trailing_stop_rate=0.12,
+                use_trailing_take_profit=True,
+                trailing_tp_activation_rate=0.10,
+                trailing_tp_callback_rate=0.04,
+                stop_market_rate=0.10,
+                price_precision=1,
+            )
+            state = compute_initial_risk_state(
+                entry_price=50000.0,
+                signed_qty=0.04,
+                stop_market_rate=test_cfg.stop_market_rate,
+                take_profit_rate=test_cfg.take_profit_rate,
+                use_take_profit=test_cfg.use_take_profit,
+                use_trailing_stop=test_cfg.use_trailing_stop,
+                trailing_stop_rate=test_cfg.trailing_stop_rate,
+                use_trailing_take_profit=test_cfg.use_trailing_take_profit,
+                trailing_tp_activation_rate=test_cfg.trailing_tp_activation_rate,
+                trailing_tp_callback_rate=test_cfg.trailing_tp_callback_rate,
+                price_precision=test_cfg.price_precision,
+            )
+            state, tightened = update_trailing_risk_state(
+                state,
+                bar_high=56000.0,
+                bar_low=50000.0,
+                use_trailing_stop=test_cfg.use_trailing_stop,
+                trailing_stop_rate=test_cfg.trailing_stop_rate,
+                use_trailing_take_profit=test_cfg.use_trailing_take_profit,
+                trailing_tp_activation_rate=test_cfg.trailing_tp_activation_rate,
+                trailing_tp_callback_rate=test_cfg.trailing_tp_callback_rate,
+                price_precision=test_cfg.price_precision,
+            )
+            self.assertTrue(tightened)
+            self.assertAlmostEqual(state["stop_price"], 53760.0, places=1)
+
+            cancelled = []
+            placed = []
+            sync_res = live_runner._sync_trailing_stop_on_exchange(
+                "BTCUSDT",
+                Decimal("0.04"),
+                state,
+                cfg=test_cfg,
+                dry_run=False,
+                cancel_algo_fn=lambda s: cancelled.append(s),
+                algo_order_fn=lambda s, t, side, tp=None, **kw: placed.append((s, t, side, tp)),
+            )
+            self.assertEqual(sync_res["action"], "TRAILING_UPDATED")
+            self.assertEqual(cancelled, ["BTCUSDT"])
+            self.assertEqual(placed, [("BTCUSDT", "STOP_MARKET", "SELL", 53760.0)])
+
+            # 持久化 open_state 验证可正常读写
+            state_file = Path(tmpdir) / "open_state.json"
+            live_runner.save_open_position_state(state_file, state)
+            loaded = load_open_position_state(state_file)
+            self.assertAlmostEqual(loaded["stop_price"], 53760.0, places=1)
 
 
 if __name__ == "__main__":
