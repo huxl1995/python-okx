@@ -57,7 +57,7 @@ trade_fee_rate = 0.0005
 
 [kelly]
 # 是否启用凯利公式动态计算每次开仓金额（true = 启用，false = 使用固定 notional_usdt）
-use_kelly = true
+use_kelly = false
 # 凯利公式计算模式：
 #   "trading" - k* = p/L - (1-p)/W，根据实际平均盈亏幅度计算占总权益名义仓位比例（推荐）
 #   "classic" - f* = p - (1-p)/b，经典二元赌局凯利比例（保守，低仓位占用）
@@ -93,7 +93,7 @@ schedule_times = ["08:00:05", "20:00:05"]
 # 历史模拟默认数据源："csv"（本地离线历史 CSV）或 "api"（从币安 API 拉取）
 source = "csv"
 # 本地历史 K 线 CSV 路径（相对路径基于项目根目录解析）
-csv_path = "binanace/future/klines_12h_all.csv"
+csv_path = "binanace/future/BTCUSDT/klines_12h_all.csv"
 # 历史回测输出 CSV 目录（相对路径基于项目根目录解析）
 output_dir = "example"
 # 回测输出文件名前缀标识

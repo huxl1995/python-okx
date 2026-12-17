@@ -3,9 +3,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 # 读取数据
-df = pd.read_csv('800_38_12h_30_3_return_ridge_0.0005_sim_rtz_money.csv')
-df1 = pd.read_csv('800_38_12h_30_3_return_dlinear_0.0005_sim_rtz_money.csv')
-df2 = pd.read_csv('800_38_12h_30_3_zscore_0.0005_sim_rtz_money.csv')
+df = pd.read_csv('800_38_12h_30_3_return_ridge_fixed_0.0005_sim_rtz_money.csv')
+# df1 = pd.read_csv('800_38_12h_30_3_return_dlinear_0.0005_sim_rtz_money.csv')
+# df2 = pd.read_csv('800_38_12h_30_3_zscore_0.0005_sim_rtz_money.csv')
 
 
 def plot_with_hover(data, title):
@@ -113,7 +113,7 @@ def plot_with_hover(data, title):
 
 # 生成图表
 plot_with_hover(df, 'money')
-plot_with_hover(df1, 'money1')
-plot_with_hover(df2, 'money2')
+# plot_with_hover(df1, 'money1')
+# plot_with_hover(df2, 'money2')
 
 plt.show()
