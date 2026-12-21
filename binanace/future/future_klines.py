@@ -101,10 +101,10 @@ if __name__ == "__main__":
     end_time=datetime(2026,12,13,12,0,0)
     dataframe=pd.DataFrame()
     while end_time>datetime(2020,1,1,0,0,0):
-        data = fetch_klines(interval="12h",end_time=int((end_time).timestamp()) * 1000,limit=1500)
+        data = fetch_klines(symbol="ETHUSDT",interval="12h",end_time=int((end_time).timestamp()) * 1000,limit=1500)
         dataframe=pd.concat([data,dataframe],ignore_index=True)
         end_time = end_time - timedelta(hours=12*1500)
         logging.info("klines sample:\n%s", dataframe.tail())
         sleep(1)
-    dataframe.to_csv("BTCUSDT/klines_12h_all.csv")
+    dataframe.to_csv("ETHUSDT/klines_12h_all.csv")
     logging.info("klines sample:\n%s", dataframe.tail())
