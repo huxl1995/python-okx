@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime
-from decimal import Decimal, ROUND_DOWN
+from decimal import Decimal
 import logging
 from pathlib import Path
 import random
@@ -38,6 +38,7 @@ from binanace.future.trade import (
 )
 from dline.app import load_model, predict, save_model, train_only
 from dline.config import DEFAULT_CONFIG_PATH, StrategyConfig, load_strategy_config
+from dline.execution import order_quantity
 from dline.data_stand import (
     RETURN_FEATURE_COLUMNS,
     build_return_features,
@@ -148,8 +149,7 @@ torch.manual_seed(SEED)
 
 def symmetric_order_qty(notional: Decimal, close_price: float, sign: int, step: Decimal = QTY_STEP) -> Decimal:
     """对称向下截断仓位精度（避免负数使用 ROUND_FLOOR 多开一手）。"""
-    qty = (notional / Decimal(str(close_price))).quantize(step, rounding=ROUND_DOWN)
-    return qty if sign > 0 else -qty
+    return order_quantity(notional, close_price, sign, step)
 
 
 def state3(

@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
-from decimal import Decimal, ROUND_DOWN
 from pathlib import Path
 import sys
 
@@ -25,6 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from dline.app import predict, set_seed, train_only
+from dline.execution import order_quantity
 from dline.data_stand import (
     RETURN_FEATURE_COLUMNS,
     build_return_features,
@@ -73,9 +73,7 @@ class BacktestConfig:
 
 def symmetric_order_qty(notional: float, price: float, sign: int, step: str = "0.0001") -> float:
     """对称向下截断仓位精度（避免负仓位使用 ROUND_FLOOR 多开一手的问题）。"""
-    raw = Decimal(str(notional)) / Decimal(str(price))
-    qty = float(raw.quantize(Decimal(step), rounding=ROUND_DOWN))
-    return qty if sign > 0 else -qty
+    return float(order_quantity(notional, price, sign, step))
 
 
 def signal_from_prediction(

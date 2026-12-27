@@ -58,11 +58,14 @@ def get_margin_balance(asset: str = "USDT"):
 
 
 def get_position_info(symbol: str):
-    """返回指定合约持仓信息字典（含 position_amt 与 entry_price）。"""
+    """返回持仓；查询失败必须抛出异常，不能将未知状态当作空仓。"""
     try:
         response = client.rest_api.account_information_v3()
         data = response.data()
-        for position in getattr(data, "positions", None) or []:
+        positions = getattr(data, "positions", None)
+        if positions is None:
+            raise ValueError("Account response is missing positions")
+        for position in positions:
             if position.symbol == symbol:
                 return {
                     "position_amt": float(position.position_amt),
@@ -70,6 +73,7 @@ def get_position_info(symbol: str):
                 }
     except Exception as e:
         logging.error(f"get_position_info() error: {e}")
+        raise RuntimeError(f"Unable to determine position for {symbol}; trading must stop") from e
     return {"position_amt": 0.0, "entry_price": 0.0}
 if __name__ == "__main__":
     print(get_position_amt('BTCUSDT'))
