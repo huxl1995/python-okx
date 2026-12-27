@@ -1,0 +1,29 @@
+Forecasts 1/2270
+Forecasts 401/2270
+Forecasts 801/2270
+Forecasts 1201/2270
+Forecasts 1601/2270
+Forecasts 2001/2270
+baseline: return=144.78% DD=18.60% Sharpe=1.31
+vol_cap_40: return=127.55% DD=17.72% Sharpe=1.38
+vol_cap_60: return=146.24% DD=18.34% Sharpe=1.37
+vol_cap_80: return=144.75% DD=18.60% Sharpe=1.31
+ridge_30: return=181.71% DD=16.23% Sharpe=1.61
+ridge_100: return=187.34% DD=17.25% Sharpe=1.66
+ridge_300: return=110.32% DD=25.69% Sharpe=1.05
+group_p01_v10: return=57.85% DD=43.37% Sharpe=0.62
+group_p01_v100: return=51.57% DD=47.39% Sharpe=0.58
+group_p1_v100: return=148.22% DD=25.84% Sharpe=1.36
+calibration_base: return=129.47% DD=15.01% Sharpe=1.50
+calibration_ridge100: return=92.59% DD=20.53% Sharpe=1.13
+vol_normalized_1000: return=124.64% DD=23.70% Sharpe=1.14
+entry_vol_threshold: return=173.21% DD=18.28% Sharpe=1.47
+horizon_6: return=143.91% DD=25.44% Sharpe=1.13
+horizon_12: return=208.88% DD=15.55% Sharpe=1.66
+expiry_3: return=88.55% DD=18.01% Sharpe=1.20
+expiry_6: return=37.60% DD=38.28% Sharpe=0.54
+expiry_12: return=61.44% DD=26.32% Sharpe=0.71
+renew_3: return=60.00% DD=26.03% Sharpe=0.84
+prior_alpha100_vol60: return=182.27% DD=15.76% Sharpe=1.69
+rolling_alpha: return=142.20% DD=18.60% Sharpe=1.31
+Completed 22 frozen scenarios; outputs: /Users/huxianlei/pythonprojects/PythonProject/python-okx/docs/strategy_validation

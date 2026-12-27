@@ -1,0 +1,114 @@
+[
+  [
+    "baseline",
+    {}
+  ],
+  [
+    "alpha_1",
+    {
+      "model": "alpha_1"
+    }
+  ],
+  [
+    "alpha_100",
+    {
+      "model": "alpha_100"
+    }
+  ],
+  [
+    "standard_1000",
+    {
+      "model": "standard_1000"
+    }
+  ],
+  [
+    "recent_180",
+    {
+      "model": "recent_180"
+    }
+  ],
+  [
+    "price_only",
+    {
+      "model": "price_only"
+    }
+  ],
+  [
+    "threshold_006",
+    {
+      "signal_threshold": 0.006
+    }
+  ],
+  [
+    "threshold_010",
+    {
+      "signal_threshold": 0.01
+    }
+  ],
+  [
+    "exit_000",
+    {
+      "exit_threshold": 0.0
+    }
+  ],
+  [
+    "exit_004",
+    {
+      "exit_threshold": 0.004
+    }
+  ],
+  [
+    "stop_06",
+    {
+      "stop_market_rate": 0.06
+    }
+  ],
+  [
+    "stop_08",
+    {
+      "stop_market_rate": 0.08
+    }
+  ],
+  [
+    "tp_activation_08",
+    {
+      "trailing_tp_activation_rate": 0.08
+    }
+  ],
+  [
+    "tp_callback_03",
+    {
+      "trailing_tp_callback_rate": 0.03
+    }
+  ],
+  [
+    "tp_callback_06",
+    {
+      "trailing_tp_callback_rate": 0.06
+    }
+  ],
+  [
+    "no_trailing_tp",
+    {
+      "use_trailing_take_profit": false
+    }
+  ],
+  [
+    "vol_cap_40",
+    {
+      "vol_target": 0.4
+    }
+  ],
+  [
+    "vol_cap_60",
+    {
+      "vol_target": 0.6
+    }
+  ],
+  [
+    "trend_120",
+    {
+      "trend_filter": true
+    }
+  ]
+]

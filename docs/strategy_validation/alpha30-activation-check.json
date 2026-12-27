@@ -1,0 +1,25 @@
+{
+  "ridge_alpha": 30.0,
+  "source": "/Users/huxianlei/pythonprojects/PythonProject/python-okx/binanace/future/BTCUSDT/klines_12h_all.csv",
+  "start": "2023-11-04 12:00:00",
+  "end": "2026-12-13 00:00:00",
+  "metrics": {
+    "bars": 2270,
+    "days": 1134.5,
+    "periods_per_year": 730.0,
+    "gross_pnl": 7731.0842,
+    "net_pnl": 7268.41996825,
+    "total_return": 1.8171049920625002,
+    "annual_return": 0.39544931021870444,
+    "max_drawdown": 0.16234433405300872,
+    "sharpe": 1.613751697932723,
+    "calmar": 2.435867642227552,
+    "trades": 116,
+    "win_rate": 0.5862068965517241,
+    "stop_count": 12,
+    "tp_count": 0,
+    "trailing_stop_count": 8,
+    "trailing_tp_count": 27,
+    "bh_ret": 0.3590392846246191
+  }
+}

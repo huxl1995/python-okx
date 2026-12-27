@@ -1,0 +1,22 @@
+[
+  [
+    "alpha100_vol60",
+    {
+      "model": "alpha_100",
+      "vol_target": 0.6
+    }
+  ],
+  [
+    "ensemble_10_100",
+    {
+      "model": "ensemble_10_100"
+    }
+  ],
+  [
+    "ensemble_vol60",
+    {
+      "model": "ensemble_10_100",
+      "vol_target": 0.6
+    }
+  ]
+]

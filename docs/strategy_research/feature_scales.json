@@ -1,0 +1,20 @@
+{
+  "std_all_history_diagnostic_only": {
+    "openRet": 2.0756538940879188e-05,
+    "highRet": 0.013290729145691993,
+    "lowRet": 0.014932264516157036,
+    "closeRet": 0.017150168262697458,
+    "volumeLogScaled": 0.9947435516871916
+  },
+  "clip_15pct_counts": {
+    "openRet": 0,
+    "highRet": 1,
+    "lowRet": 4,
+    "closeRet": 0
+  },
+  "decomposition_std": {
+    "intercept": 0.0023505502377246623,
+    "price_component": 0.0002739994832810699,
+    "volume_component": 0.006929686254880349
+  }
+}

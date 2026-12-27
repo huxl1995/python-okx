@@ -1,0 +1,25 @@
+{
+  "max_dd_peak": "2024-07-01 12:00:00",
+  "max_dd_trough": "2024-08-05 00:00:00",
+  "peak_equity": 6142.7990559499995,
+  "trough_equity": 5000.06407455,
+  "max_dd": 0.18602838396498256,
+  "fees": 482.10238670000035,
+  "closed_profit": 6009.8973634,
+  "mark_to_market_minus_closed_profit": -218.66425010000057,
+  "best_5_profit": 3503.14355315,
+  "worst_5_profit": -2006.1197435499998,
+  "holding_days": {
+    "count": 121.0,
+    "mean": 7.458677685950414,
+    "std": 7.450275939201711,
+    "min": 0.5,
+    "25%": 2.5,
+    "50%": 5.0,
+    "75%": 10.0,
+    "max": 41.5
+  },
+  "exposure_share": 0.7986784140969163,
+  "median_notional_over_equity": 0.46526690155387995,
+  "last_equity": 9791.2331133
+}

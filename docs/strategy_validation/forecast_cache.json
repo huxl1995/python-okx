@@ -1,0 +1,78 @@
+{
+  "data_sha256": "7495de0f8d50bc2f2c7dd7cfebc77b9036ffde0e754ceb869f727697d0a191fb",
+  "config": "{'symbol': 'BTCUSDT', 'interval': '12h', 'limit': 800, 'strategy_mode': 'return_ridge', 'seq_len': 30, 'window_size': 30, 'pred_len': 3, 'ridge_alpha': 10.0, 'init_epochs': 40, 'per_epochs': 5, 'lr': 0.001, 'weight_decay': 0.01, 'seed': 38, 'notional_usdt': Decimal('4000'), 'qty_step': Decimal('0.001'), 'price_precision': 1, 'signal_threshold': 0.008, 'stop_market_rate': 0.1, 'take_profit_rate': 0.16, 'use_take_profit': False, 'use_trailing_stop': True, 'trailing_stop_rate': 0.12, 'use_trailing_take_profit': True, 'trailing_tp_activation_rate': 0.1, 'trailing_tp_callback_rate': 0.04, 'trade_fee_rate': 0.0005, 'use_kelly': False, 'kelly_mode': 'trading', 'kelly_fraction': 0.5, 'kelly_lookback': None, 'kelly_min_trades': 10, 'kelly_default_fraction': 0.5, 'kelly_min_fraction': 0.1, 'kelly_max_fraction': 1.0, 'use_live_balance': False, 'live_label': 'future_rtz', 'order_poll_interval_sec': 10, 'order_poll_max_retries': 12, 'schedule_times': ('08:00:05', '20:00:05'), 'sim_source': 'csv', 'sim_csv_path': PosixPath('/Users/huxianlei/pythonprojects/PythonProject/python-okx/binanace/future/BTCUSDT/klines_12h_all.csv'), 'sim_output_dir': PosixPath('/Users/huxianlei/pythonprojects/PythonProject/python-okx/example'), 'sim_label': 'sim_rtz', 'sim_save_csv': True, 'sim_verbose': False, 'config_path': PosixPath('/Users/huxianlei/pythonprojects/PythonProject/python-okx/config/strategy.toml')}",
+  "models": [
+    {
+      "name": "baseline",
+      "price_alpha": 10.0,
+      "volume_alpha": 10.0,
+      "horizon": 3,
+      "vol_normalized": false
+    },
+    {
+      "name": "ridge_30",
+      "price_alpha": 30.0,
+      "volume_alpha": 30.0,
+      "horizon": 3,
+      "vol_normalized": false
+    },
+    {
+      "name": "ridge_100",
+      "price_alpha": 100.0,
+      "volume_alpha": 100.0,
+      "horizon": 3,
+      "vol_normalized": false
+    },
+    {
+      "name": "ridge_300",
+      "price_alpha": 300.0,
+      "volume_alpha": 300.0,
+      "horizon": 3,
+      "vol_normalized": false
+    },
+    {
+      "name": "group_p01_v10",
+      "price_alpha": 0.1,
+      "volume_alpha": 10.0,
+      "horizon": 3,
+      "vol_normalized": false
+    },
+    {
+      "name": "group_p01_v100",
+      "price_alpha": 0.1,
+      "volume_alpha": 100.0,
+      "horizon": 3,
+      "vol_normalized": false
+    },
+    {
+      "name": "group_p1_v100",
+      "price_alpha": 1.0,
+      "volume_alpha": 100.0,
+      "horizon": 3,
+      "vol_normalized": false
+    },
+    {
+      "name": "vol_normalized_1000",
+      "price_alpha": 1000.0,
+      "volume_alpha": 1000.0,
+      "horizon": 3,
+      "vol_normalized": true
+    },
+    {
+      "name": "horizon_6",
+      "price_alpha": 10.0,
+      "volume_alpha": 10.0,
+      "horizon": 6,
+      "vol_normalized": false
+    },
+    {
+      "name": "horizon_12",
+      "price_alpha": 10.0,
+      "volume_alpha": 10.0,
+      "horizon": 12,
+      "vol_normalized": false
+    }
+  ],
+  "research_sha256": "d55b30ce3bd80b721f9e86151535f50d9ece12f39c21cfc9b38bfe80d94c97fb",
+  "feature_code_sha256": "5cf62bb2dfd30a35e170719ec3b44886eb611fd81543b850c4612888993e150c"
+}

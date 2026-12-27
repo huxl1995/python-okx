@@ -1,0 +1,22 @@
+[
+  {
+    "check": "baseline equity/trades identical to prior research",
+    "passed": true
+  },
+  {
+    "check": "vol_cap_40: all trade/risk dates and directions unchanged",
+    "passed": true
+  },
+  {
+    "check": "vol_cap_60: all trade/risk dates and directions unchanged",
+    "passed": true
+  },
+  {
+    "check": "vol_cap_80: all trade/risk dates and directions unchanged",
+    "passed": true
+  },
+  {
+    "check": "strategy configuration and production entry points unmodified",
+    "passed": true
+  }
+]

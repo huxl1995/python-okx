@@ -1,0 +1,89 @@
+INFO:run.run_realtime_zscore:Signal: BUY (expected_ret=2.0000% > +0.8000%)
+INFO:run.run_realtime_zscore:Signal: BUY (expected_ret=2.0000% > +0.8000%)
+INFO:run.run_realtime_zscore:Signal: BUY (expected_ret=2.0000% > +0.8000%)
+INFO:run.run_realtime_zscore:Signal: BUY (expected_ret=2.0000% > +0.8000%)
+INFO:run.run_realtime_zscore:Signal: HOLD (expected_ret=0.1000% within ±0.8000%)
+INFO:run.run_realtime_zscore:Signal: BUY (expected_ret=2.0000% > +0.8000%)
+INFO:run.run_realtime_zscore:Signal: BUY (expected_ret=2.0000% > +0.8000%)
+INFO:run.run_realtime_zscore:Signal: BUY (expected_ret=2.0000% > +0.8000%)
+INFO:run.run_realtime_zscore:Signal: BUY (expected_ret=2.0000% > +0.8000%)
+INFO:run.run_realtime_zscore:Signal: SELL (expected_ret=-2.0000% < -0.8000%)
+INFO:run.run_realtime_zscore:Signal: BUY (expected_ret=2.0000% > +0.8000%)
+INFO:run.run_realtime_zscore:Signal: HOLD (expected_ret=1.0000% within ±1.6000%)
+INFO:run.run_realtime_zscore:Signal: SELL (expected_ret=-1.0000% < -0.8000%)
+INFO:run.run_realtime_zscore:Signal: HOLD (expected_ret=-0.2000% within ±0.8000%)
+INFO:run.run_realtime_zscore:Signal: SELL (expected_ret=-2.0000% < -0.8000%)
+INFO:run.run_realtime_zscore:Signal: HOLD (expected_ret=-1.0000% within ±1.6000%)
+INFO:run.run_realtime_zscore:Signal: HOLD (expected_ret=-1.0000% within ±1.6000%)
+INFO:run.run_realtime_zscore:Signal: SELL (expected_ret=-2.0000% < -1.6000%)
+WARNING:run.run_realtime_zscore:Failed to load existing checkpoint /Users/huxianlei/pythonprojects/PythonProject/python-okx/docs/strategy_validation/tmp_tests/tmp4q37_bzg/broken.pt (invalid load key, 'n'.); retraining.
+INFO:run.run_realtime_zscore:Signal: BUY (expected_ret=10.0000% > +0.8000%)
+INFO:run.run_realtime_zscore:Signal: BUY (expected_ret=10.0000% > +0.8000%)
+INFO:run.run_realtime_zscore:Signal: BUY (expected_ret=10.0000% > +0.8000%)
+INFO:run.run_realtime_zscore:Signal: SELL (expected_ret=-10.0000% < -0.8000%)
+INFO:run.run_realtime_zscore:Signal: SELL (expected_ret=-10.0000% < -0.8000%)
+INFO:run.run_realtime_zscore:Signal: SELL (expected_ret=-10.0000% < -0.8000%)
+INFO:run.run_realtime_zscore:Signal: HOLD (expected_ret=0.0000% within ±0.8000%)
+INFO:run.run_realtime_zscore:Signal: HOLD (expected_ret=0.0000% within ±0.8000%)
+INFO:run.run_realtime_zscore:Signal: HOLD (expected_ret=0.0000% within ±0.8000%)
+INFO:run.run_realtime_zscore:Signal: BUY (close=100.00 < min_pred*(1-thr)=109.12)
+INFO:run.run_realtime_zscore:Signal: BUY (close=100.00 < min_pred*(1-thr)=109.12)
+INFO:run.run_realtime_zscore:Signal: BUY (close=100.00 < min_pred*(1-thr)=109.12)
+INFO:run.run_realtime_zscore:Signal: SELL (close=100.00 > max_pred*(1+thr)=90.72)
+INFO:run.run_realtime_zscore:Signal: SELL (close=100.00 > max_pred*(1+thr)=90.72)
+INFO:run.run_realtime_zscore:Signal: SELL (close=100.00 > max_pred*(1+thr)=90.72)
+INFO:run.run_realtime_zscore:Signal: HOLD (close=100.00 within [100.00, 100.00])
+INFO:run.run_realtime_zscore:Signal: HOLD (close=100.00 within [100.00, 100.00])
+INFO:run.run_realtime_zscore:Signal: HOLD (close=100.00 within [100.00, 100.00])
+ERROR:root:get_position_info() error: Account response is missing positions
+ERROR:root:get_position_info() error: offline
+WARNING:run.run_realtime_zscore:Order not filled within timeout; cancelling open orders for BTCUSDT.
+----------------------------------------------------------------------
+Ran 50 tests in 2.648s
+
+OK (skipped=1)
+Ridge closed-form fit complete, MSE: 0.137819
+Epoch [2/2], Loss: 0.007385
+Epoch [1/1], Loss: 0.007422
+Epoch [2/2], Loss: 0.007385
+开始历史模拟: mode=return_ridge, signal_mode=horizon, limit=90, threshold=0.002, capital=2000 USDT, kelly=OFF(fixed), stop_loss=10.0%, use_tp=False, trailing_sl=ON(12.0%), trailing_tp=ON(act=10.0%, cb=4.0%), bars=89..129 (2026-02-14 12:00:00 -> 2026-03-06 12:00:00)
+num=0, date=2026-02-14 12:00:00, stop=0, change=-0.039, quant=-0.039, notional=2000.00(k=1.00), close=50656.2, money=-0.00, clear_money=-0.99
+num=8, date=2026-02-18 12:00:00, stop=0, change=0.039, quant=0, notional=2000.00(k=1.00), close=46721.5, money=153.45, clear_money=151.55
+num=9, date=2026-02-19 00:00:00, stop=0, change=0.042, quant=0.042, notional=2000.00(k=1.00), close=47002.5, money=153.45, clear_money=150.57
+num=15, date=2026-02-22 00:00:00, stop=0, change=-0.042, quant=0, notional=2000.00(k=1.00), close=46625.6, money=137.62, clear_money=133.76
+num=16, date=2026-02-22 12:00:00, stop=0, change=-0.043, quant=-0.043, notional=2000.00(k=1.00), close=46482.1, money=137.62, clear_money=132.76
+num=19, date=2026-02-24 00:00:00, stop=0, change=0.043, quant=0, notional=2000.00(k=1.00), close=46170.3, money=151.03, clear_money=145.17
+num=20, date=2026-02-24 12:00:00, stop=0, change=0.044, quant=0.044, notional=2000.00(k=1.00), close=44989.4, money=151.03, clear_money=144.18
+num=24, date=2026-02-26 12:00:00, stop=0, change=-0.044, quant=0, notional=2000.00(k=1.00), close=44075.6, money=110.82, clear_money=103.01
+num=25, date=2026-02-27 00:00:00, stop=0, change=-0.045, quant=-0.045, notional=2000.00(k=1.00), close=44123.3, money=110.82, clear_money=102.01
+num=35, date=2026-03-04 00:00:00, stop=0, change=0.045, quant=0, notional=2000.00(k=1.00), close=45917.7, money=30.08, clear_money=20.23
+num=36, date=2026-03-04 12:00:00, stop=0, change=0.043, quant=0.043, notional=2000.00(k=1.00), close=46164.2, money=30.07, clear_money=19.24
+num=40, date=2026-03-06 12:00:00, stop=0, change=-0.043, quant=0, notional=2000.00(k=1.00), close=45278.3, money=-8.02, clear_money=-19.83
+
+=== 回测汇总 (return_ridge | Fixed Notional) ===
+区间: 2026-02-14 12:00:00 -> 2026-03-06 12:00:00 (41 bars, 20.0 天)
+初始本金: 2000.00 USDT | 毛盈利: -8.02 | 净盈利(扣费): -19.83
+累计收益率: -0.99% | 年化收益率: -16.62% | Buy&Hold: -10.62%
+最大回撤: 8.79% | 夏普比率: -0.37 | 卡玛比率: -1.89
+平仓交易次数: 6 (固定止损 0 / 移动止损 0 / 固定止盈 0 / 移动止盈 0) | 胜率: 33.3%
+开始历史模拟: mode=return_ridge, signal_mode=horizon, limit=90, threshold=0.002, capital=2000 USDT, kelly=ON(mode=trading, scale=0.5, lb=None, cap=[0.1,1.0]), stop_loss=10.0%, use_tp=False, trailing_sl=ON(12.0%), trailing_tp=ON(act=10.0%, cb=4.0%), bars=89..129 (2026-02-14 12:00:00 -> 2026-03-06 12:00:00)
+num=0, date=2026-02-14 12:00:00, stop=0, change=-0.019, quant=-0.019, notional=1000.00(k=0.50), close=50656.2, money=-0.00, clear_money=-0.48
+num=8, date=2026-02-18 12:00:00, stop=0, change=0.019, quant=0, notional=1037.13(k=0.50), close=46721.5, money=74.76, clear_money=73.83
+num=9, date=2026-02-19 00:00:00, stop=0, change=0.022, quant=0.022, notional=1036.91(k=0.50), close=47002.5, money=74.76, clear_money=73.32
+num=15, date=2026-02-22 00:00:00, stop=0, change=-0.022, quant=0, notional=1032.51(k=0.50), close=46625.6, money=66.47, clear_money=64.51
+num=16, date=2026-02-22 12:00:00, stop=0, change=-0.022, quant=-0.022, notional=1032.25(k=0.50), close=46482.1, money=66.47, clear_money=64.00
+num=19, date=2026-02-24 00:00:00, stop=0, change=0.022, quant=0, notional=1035.43(k=0.50), close=46170.3, money=73.33, clear_money=70.35
+num=20, date=2026-02-24 12:00:00, stop=0, change=0.023, quant=0.023, notional=1035.17(k=0.50), close=44989.4, money=73.33, clear_money=69.84
+num=24, date=2026-02-26 12:00:00, stop=0, change=-0.023, quant=0, notional=1024.40(k=0.50), close=44075.6, money=52.31, clear_money=48.31
+num=25, date=2026-02-27 00:00:00, stop=0, change=-0.023, quant=-0.023, notional=1024.15(k=0.50), close=44123.3, money=52.31, clear_money=47.80
+num=35, date=2026-03-04 00:00:00, stop=0, change=0.023, quant=0, notional=1003.26(k=0.50), close=45917.7, money=11.04, clear_money=6.00
+num=36, date=2026-03-04 12:00:00, stop=0, change=0.021, quant=0.021, notional=1003.00(k=0.50), close=46164.2, money=11.04, clear_money=5.52
+num=40, date=2026-03-06 12:00:00, stop=0, change=-0.021, quant=0, notional=993.45(k=0.50), close=45278.3, money=-7.57, clear_money=-13.56
+
+=== 回测汇总 (return_ridge | Kelly:trading) ===
+区间: 2026-02-14 12:00:00 -> 2026-03-06 12:00:00 (41 bars, 20.0 天)
+初始本金: 2000.00 USDT | 毛盈利: -7.57 | 净盈利(扣费): -13.56
+累计收益率: -0.68% | 年化收益率: -11.68% | Buy&Hold: -10.62%
+最大回撤: 4.66% | 夏普比率: -0.63 | 卡玛比率: -2.50
+平仓交易次数: 6 (固定止损 0 / 移动止损 0 / 固定止盈 0 / 移动止盈 0) | 胜率: 33.3%
+Ridge closed-form fit complete, MSE: 0.064110

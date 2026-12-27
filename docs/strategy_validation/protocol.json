@@ -1,0 +1,326 @@
+{
+  "config": {
+    "symbol": "BTCUSDT",
+    "interval": "12h",
+    "limit": 800,
+    "strategy_mode": "return_ridge",
+    "seq_len": 30,
+    "window_size": 30,
+    "pred_len": 3,
+    "ridge_alpha": 10.0,
+    "init_epochs": 40,
+    "per_epochs": 5,
+    "lr": 0.001,
+    "weight_decay": 0.01,
+    "seed": 38,
+    "notional_usdt": "4000",
+    "qty_step": "0.001",
+    "price_precision": 1,
+    "signal_threshold": 0.008,
+    "stop_market_rate": 0.1,
+    "take_profit_rate": 0.16,
+    "use_take_profit": false,
+    "use_trailing_stop": true,
+    "trailing_stop_rate": 0.12,
+    "use_trailing_take_profit": true,
+    "trailing_tp_activation_rate": 0.1,
+    "trailing_tp_callback_rate": 0.04,
+    "trade_fee_rate": 0.0005,
+    "use_kelly": false,
+    "kelly_mode": "trading",
+    "kelly_fraction": 0.5,
+    "kelly_lookback": null,
+    "kelly_min_trades": 10,
+    "kelly_default_fraction": 0.5,
+    "kelly_min_fraction": 0.1,
+    "kelly_max_fraction": 1.0,
+    "use_live_balance": false,
+    "live_label": "future_rtz",
+    "order_poll_interval_sec": 10,
+    "order_poll_max_retries": 12,
+    "schedule_times": [
+      "08:00:05",
+      "20:00:05"
+    ],
+    "sim_source": "csv",
+    "sim_csv_path": "/Users/huxianlei/pythonprojects/PythonProject/python-okx/binanace/future/BTCUSDT/klines_12h_all.csv",
+    "sim_output_dir": "/Users/huxianlei/pythonprojects/PythonProject/python-okx/example",
+    "sim_label": "sim_rtz",
+    "sim_save_csv": true,
+    "sim_verbose": false,
+    "config_path": "/Users/huxianlei/pythonprojects/PythonProject/python-okx/config/strategy.toml"
+  },
+  "models": [
+    {
+      "name": "baseline",
+      "price_alpha": 10.0,
+      "volume_alpha": 10.0,
+      "horizon": 3,
+      "vol_normalized": false
+    },
+    {
+      "name": "ridge_30",
+      "price_alpha": 30.0,
+      "volume_alpha": 30.0,
+      "horizon": 3,
+      "vol_normalized": false
+    },
+    {
+      "name": "ridge_100",
+      "price_alpha": 100.0,
+      "volume_alpha": 100.0,
+      "horizon": 3,
+      "vol_normalized": false
+    },
+    {
+      "name": "ridge_300",
+      "price_alpha": 300.0,
+      "volume_alpha": 300.0,
+      "horizon": 3,
+      "vol_normalized": false
+    },
+    {
+      "name": "group_p01_v10",
+      "price_alpha": 0.1,
+      "volume_alpha": 10.0,
+      "horizon": 3,
+      "vol_normalized": false
+    },
+    {
+      "name": "group_p01_v100",
+      "price_alpha": 0.1,
+      "volume_alpha": 100.0,
+      "horizon": 3,
+      "vol_normalized": false
+    },
+    {
+      "name": "group_p1_v100",
+      "price_alpha": 1.0,
+      "volume_alpha": 100.0,
+      "horizon": 3,
+      "vol_normalized": false
+    },
+    {
+      "name": "vol_normalized_1000",
+      "price_alpha": 1000.0,
+      "volume_alpha": 1000.0,
+      "horizon": 3,
+      "vol_normalized": true
+    },
+    {
+      "name": "horizon_6",
+      "price_alpha": 10.0,
+      "volume_alpha": 10.0,
+      "horizon": 6,
+      "vol_normalized": false
+    },
+    {
+      "name": "horizon_12",
+      "price_alpha": 10.0,
+      "volume_alpha": 10.0,
+      "horizon": 12,
+      "vol_normalized": false
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "baseline",
+      "family": "baseline",
+      "model": "baseline",
+      "vol_cap": null,
+      "entry_vol_threshold": false,
+      "max_holding_bars": null,
+      "renew_every": null
+    },
+    {
+      "name": "vol_cap_40",
+      "family": "position",
+      "model": "baseline",
+      "vol_cap": 0.4,
+      "entry_vol_threshold": false,
+      "max_holding_bars": null,
+      "renew_every": null
+    },
+    {
+      "name": "vol_cap_60",
+      "family": "position",
+      "model": "baseline",
+      "vol_cap": 0.6,
+      "entry_vol_threshold": false,
+      "max_holding_bars": null,
+      "renew_every": null
+    },
+    {
+      "name": "vol_cap_80",
+      "family": "position",
+      "model": "baseline",
+      "vol_cap": 0.8,
+      "entry_vol_threshold": false,
+      "max_holding_bars": null,
+      "renew_every": null
+    },
+    {
+      "name": "ridge_30",
+      "family": "regularization",
+      "model": "ridge_30",
+      "vol_cap": null,
+      "entry_vol_threshold": false,
+      "max_holding_bars": null,
+      "renew_every": null
+    },
+    {
+      "name": "ridge_100",
+      "family": "regularization",
+      "model": "ridge_100",
+      "vol_cap": null,
+      "entry_vol_threshold": false,
+      "max_holding_bars": null,
+      "renew_every": null
+    },
+    {
+      "name": "ridge_300",
+      "family": "regularization",
+      "model": "ridge_300",
+      "vol_cap": null,
+      "entry_vol_threshold": false,
+      "max_holding_bars": null,
+      "renew_every": null
+    },
+    {
+      "name": "group_p01_v10",
+      "family": "group_regularization",
+      "model": "group_p01_v10",
+      "vol_cap": null,
+      "entry_vol_threshold": false,
+      "max_holding_bars": null,
+      "renew_every": null
+    },
+    {
+      "name": "group_p01_v100",
+      "family": "group_regularization",
+      "model": "group_p01_v100",
+      "vol_cap": null,
+      "entry_vol_threshold": false,
+      "max_holding_bars": null,
+      "renew_every": null
+    },
+    {
+      "name": "group_p1_v100",
+      "family": "group_regularization",
+      "model": "group_p1_v100",
+      "vol_cap": null,
+      "entry_vol_threshold": false,
+      "max_holding_bars": null,
+      "renew_every": null
+    },
+    {
+      "name": "calibration_base",
+      "family": "calibration",
+      "model": "calibration_base",
+      "vol_cap": null,
+      "entry_vol_threshold": false,
+      "max_holding_bars": null,
+      "renew_every": null
+    },
+    {
+      "name": "calibration_ridge100",
+      "family": "calibration",
+      "model": "calibration_ridge100",
+      "vol_cap": null,
+      "entry_vol_threshold": false,
+      "max_holding_bars": null,
+      "renew_every": null
+    },
+    {
+      "name": "vol_normalized_1000",
+      "family": "vol_scale",
+      "model": "vol_normalized_1000",
+      "vol_cap": null,
+      "entry_vol_threshold": false,
+      "max_holding_bars": null,
+      "renew_every": null
+    },
+    {
+      "name": "entry_vol_threshold",
+      "family": "vol_scale",
+      "model": "baseline",
+      "vol_cap": null,
+      "entry_vol_threshold": true,
+      "max_holding_bars": null,
+      "renew_every": null
+    },
+    {
+      "name": "horizon_6",
+      "family": "forecast_horizon",
+      "model": "horizon_6",
+      "vol_cap": null,
+      "entry_vol_threshold": false,
+      "max_holding_bars": null,
+      "renew_every": null
+    },
+    {
+      "name": "horizon_12",
+      "family": "forecast_horizon",
+      "model": "horizon_12",
+      "vol_cap": null,
+      "entry_vol_threshold": false,
+      "max_holding_bars": null,
+      "renew_every": null
+    },
+    {
+      "name": "expiry_3",
+      "family": "holding_rule",
+      "model": "baseline",
+      "vol_cap": null,
+      "entry_vol_threshold": false,
+      "max_holding_bars": 3,
+      "renew_every": null
+    },
+    {
+      "name": "expiry_6",
+      "family": "holding_rule",
+      "model": "baseline",
+      "vol_cap": null,
+      "entry_vol_threshold": false,
+      "max_holding_bars": 6,
+      "renew_every": null
+    },
+    {
+      "name": "expiry_12",
+      "family": "holding_rule",
+      "model": "baseline",
+      "vol_cap": null,
+      "entry_vol_threshold": false,
+      "max_holding_bars": 12,
+      "renew_every": null
+    },
+    {
+      "name": "renew_3",
+      "family": "holding_rule",
+      "model": "baseline",
+      "vol_cap": null,
+      "entry_vol_threshold": false,
+      "max_holding_bars": null,
+      "renew_every": 3
+    },
+    {
+      "name": "prior_alpha100_vol60",
+      "family": "prior_candidate",
+      "model": "ridge_100",
+      "vol_cap": 0.6,
+      "entry_vol_threshold": false,
+      "max_holding_bars": null,
+      "renew_every": null
+    }
+  ],
+  "extra_scenario": "rolling_alpha: 2023/2024 baseline; yearly prior-year Sharpe selection among 10/30/100/300; pnl>0, DD<=20%, >=20 closed trades; otherwise baseline",
+  "calibration": "rolling 730 eligible origins, minimum 200, beta prior 100 observations at 1, clipped [0,1.5]; s+h<=t",
+  "volatility": "30 closed log returns, ddof=1, sqrt(730); entry sizing only, no leverage increase/no intratrade resizing",
+  "limitations": "Already-inspected history. Fixed scenarios + causal historical selection; NOT an untouched holdout. Bootstrap not multiplicity-adjusted.",
+  "protected_source_hashes": {
+    "config/strategy.toml": "6a45948251601cee7f5513ef247fcdf25cf812da63f5448a595ba54266803bae",
+    "dline/realtime_strategy.py": "57af9bc48a15f6f34e2ab65c5e5dd02af161d84147b862ea665b96e145709dbf",
+    "run/run_realtime_zscore.py": "c4e6aa39a32c86d14714b449e1d56e7b10b5bf3387124ea359d135cf66193bc1",
+    "example/run_realtime_zscore.py": "8496130c3b25562c7eae6b62371730f289777c403ba552f7904e64402deddc27"
+  }
+}

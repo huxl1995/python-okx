@@ -1,0 +1,43 @@
+{
+  "stage": "Mechanism follow-up after viewing first-round results; all failures reported.",
+  "scenarios": [
+    {
+      "scenario": {
+        "name": "calibration_entry_only",
+        "family": "mechanism_calibration",
+        "model": "calibration_base",
+        "vol_cap": null,
+        "entry_vol_threshold": false,
+        "max_holding_bars": null,
+        "renew_every": null
+      },
+      "signal_threshold": 0.008
+    },
+    {
+      "scenario": {
+        "name": "horizon6_scaled_threshold",
+        "family": "mechanism_horizon",
+        "model": "horizon_6",
+        "vol_cap": null,
+        "entry_vol_threshold": false,
+        "max_holding_bars": null,
+        "renew_every": null
+      },
+      "signal_threshold": 0.011313708498984762
+    },
+    {
+      "scenario": {
+        "name": "horizon12_scaled_threshold",
+        "family": "mechanism_horizon",
+        "model": "horizon_12",
+        "vol_cap": null,
+        "entry_vol_threshold": false,
+        "max_holding_bars": null,
+        "renew_every": null
+      },
+      "signal_threshold": 0.016
+    }
+  ],
+  "calibration_entry_only": "Calibrated signal only when flat; raw original horizon-3 signal for all held positions",
+  "horizon_threshold": "Apply 0.008*sqrt(h/3) to BOTH entry and opposite-signal exit; price stops unchanged"
+}

@@ -1,0 +1,3 @@
+calibration_entry_only: return=91.55% DD=18.98% Sharpe=1.19
+horizon6_scaled_threshold: return=89.04% DD=49.74% Sharpe=0.73
+horizon12_scaled_threshold: return=101.37% DD=35.73% Sharpe=0.92

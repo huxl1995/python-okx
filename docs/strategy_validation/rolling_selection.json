@@ -1,0 +1,26 @@
+[
+  {
+    "evaluation_year": 2023,
+    "chosen_model": "baseline",
+    "latest_allowed_validation_date": "2022-12-31 23:59:59",
+    "reason": "insufficient full validation year"
+  },
+  {
+    "evaluation_year": 2024,
+    "chosen_model": "baseline",
+    "latest_allowed_validation_date": "2023-12-31 23:59:59",
+    "reason": "insufficient full validation year"
+  },
+  {
+    "evaluation_year": 2025,
+    "chosen_model": "ridge_100",
+    "latest_allowed_validation_date": "2024-12-31 23:59:59",
+    "reason": "prior-year-only selector"
+  },
+  {
+    "evaluation_year": 2026,
+    "chosen_model": "ridge_100",
+    "latest_allowed_validation_date": "2025-12-31 23:59:59",
+    "reason": "prior-year-only selector"
+  }
+]
