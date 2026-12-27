@@ -32,15 +32,8 @@ sys.path.insert(0, str(DLINE_DIR))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from binanace.future.future_klines import fetch_klines
-from dline.app import predict, set_seed, train_only
+from dline.app import set_seed
 from dline.config import DEFAULT_CONFIG_PATH, StrategyConfig, load_strategy_config
-from dline.data_stand import (
-    RETURN_FEATURE_COLUMNS,
-    build_return_features,
-    restore_predictions_included_self,
-    restore_return_predictions,
-    stand_features,
-)
 from dline.kelly import kelly_order_notional
 from dline.risk import (
     check_carried_risk_exit,
@@ -48,7 +41,8 @@ from dline.risk import (
     compute_initial_risk_state,
     update_trailing_risk_state,
 )
-from run.run_realtime_zscore import (
+from dline.realtime_strategy import (
+    predict_from_window,
     CFG,
     INIT_EPOCHS,
     INTERVAL,
@@ -96,82 +90,6 @@ DEFAULT_OUTPUT_DIR = CFG.sim_output_dir          # 回测结果输出目录
 LABEL = CFG.sim_label                            # 回测文件名前缀标识
 DEFAULT_SAVE_CSV = CFG.sim_save_csv              # 默认是否保存输出 CSV
 DEFAULT_VERBOSE = CFG.sim_verbose                # 默认是否逐 K 线打印日志
-
-
-def predict_from_window(
-    kline_df: pd.DataFrame,
-    *,
-    strategy_mode: str = STRATEGY_MODE,
-    model_state=None,
-    seq_len: int = SEQ_LEN,
-    window_size: int = WINDOW_SIZE,
-    pred_len: int = PRED_LEN,
-    ridge_alpha: float = RIDGE_ALPHA,
-    init_epochs: int = INIT_EPOCHS,
-    per_epochs: int = PER_EPOCHS,
-    lr: float = LR,
-    weight_decay: float = WEIGHT_DECAY,
-    seed: int = SEED,
-):
-    """与 run/run_realtime_zscore.py `_train_and_predict` 完全一致的训练与预测流程（内存态运行）。"""
-    work_df = kline_df.copy().reset_index(drop=True)
-    current_close = float(work_df["close"].to_numpy()[-1])
-
-    if strategy_mode == "return_ridge":
-        feat_df = build_return_features(work_df, vol_window=window_size, include_time=False)
-        data_np = feat_df[RETURN_FEATURE_COLUMNS].to_numpy(dtype=np.float64)
-        model = train_only(
-            data=data_np,
-            seq_len=seq_len,
-            pred_len=pred_len,
-            seed=seed,
-            log=False,
-            model_type="ridge_linear",
-            alpha=ridge_alpha,
-        )
-        scaled_pred = predict(data_np[-seq_len:], model)
-        restored = restore_return_predictions(scaled_pred, current_close, close_feat_idx=3)
-        return restored, current_close, model
-
-    if strategy_mode == "return_dlinear":
-        feat_df = build_return_features(work_df, vol_window=window_size, include_time=False)
-        data_np = feat_df[RETURN_FEATURE_COLUMNS].to_numpy(dtype=np.float64)
-        epochs = init_epochs if model_state is None else per_epochs
-        model = train_only(
-            model=model_state,
-            data=data_np,
-            seq_len=seq_len,
-            pred_len=pred_len,
-            epochs=epochs,
-            lr=lr,
-            weight_decay=weight_decay,
-            loss_type="huber",
-            seed=seed,
-            log=False,
-            model_type="channel_dlinear",
-            use_nlinear=False,
-            cross_channel=True,
-        )
-        scaled_pred = predict(data_np[-seq_len:], model)
-        restored = restore_return_predictions(scaled_pred, current_close, close_feat_idx=3)
-        return restored, current_close, model
-
-    # 兼容旧 Z-Score 模式
-    raw_data = work_df.copy()
-    stand_features(work_df, window_size, include_time=False)
-    data_np = work_df[ZSCORE_FEATURE_COLUMNS].to_numpy(dtype=np.float64)
-    model = train_only(
-        data=data_np,
-        seq_len=seq_len,
-        pred_len=pred_len,
-        epochs=per_epochs,
-        lr=lr,
-        seed=seed,
-        log=False,
-    )
-    scaled_pred = predict(data_np[-seq_len:], model)
-    restored = restore_predictions_included_self(scaled_pred, raw_data, window_size, PRICE_KEYS)
-    return restored, current_close, model
 
 
 def load_historical_klines(

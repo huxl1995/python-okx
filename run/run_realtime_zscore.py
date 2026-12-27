@@ -36,15 +36,50 @@ from binanace.future.trade import (
     new_algo_order,
     new_limit_order,
 )
-from dline.app import load_model, predict, save_model, train_only
+from dline.app import load_model, save_model
 from dline.config import DEFAULT_CONFIG_PATH, StrategyConfig, load_strategy_config
-from dline.execution import order_quantity
-from dline.data_stand import (
-    RETURN_FEATURE_COLUMNS,
-    build_return_features,
-    restore_predictions_included_self,
-    restore_return_predictions,
-    stand_features,
+from dline.realtime_strategy import (
+    CFG,
+    SYMBOL,
+    INTERVAL,
+    LIMIT,
+    STRATEGY_MODE,
+    SEQ_LEN,
+    WINDOW_SIZE,
+    PRED_LEN,
+    INIT_EPOCHS,
+    PER_EPOCHS,
+    LR,
+    WEIGHT_DECAY,
+    RIDGE_ALPHA,
+    SEED,
+    NOTIONAL_USDT,
+    QTY_STEP,
+    PRICE_PRECISION,
+    SIGNAL_THRESHOLD,
+    STOP_MARKET_RATE,
+    TAKE_PROFIT_RATE,
+    USE_TAKE_PROFIT,
+    USE_TRAILING_STOP,
+    TRAILING_STOP_RATE,
+    USE_TRAILING_TAKE_PROFIT,
+    TRAILING_TP_ACTIVATION_RATE,
+    TRAILING_TP_CALLBACK_RATE,
+    TRADE_FEE_RATE,
+    USE_KELLY,
+    KELLY_MODE,
+    KELLY_FRACTION,
+    KELLY_LOOKBACK,
+    KELLY_MIN_TRADES,
+    KELLY_DEFAULT_FRACTION,
+    KELLY_MIN_FRACTION,
+    KELLY_MAX_FRACTION,
+    KELLY_USE_LIVE_BALANCE,
+    ZSCORE_FEATURE_COLUMNS,
+    PRICE_KEYS,
+    symmetric_order_qty,
+    state3,
+    predict_from_window,
 )
 from dline.kelly import (
     append_kelly_trade,
@@ -64,52 +99,6 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(message)s",
 )
 logger = logging.getLogger(__name__)
-
-# ---------- 从统一配置文件 (config/strategy.toml) 加载策略与交易参数 ----------
-CFG = load_strategy_config(DEFAULT_CONFIG_PATH)
-
-# 市场与样本窗口配置
-SYMBOL = CFG.symbol                              # 交易对标的，如 BTCUSDT
-INTERVAL = CFG.interval                          # K 线周期，如 12h
-LIMIT = CFG.limit                                # 拉取/训练历史 K 线总条数
-
-# 模型结构与训练参数
-STRATEGY_MODE = CFG.strategy_mode                # 策略模式: return_ridge | return_dlinear | zscore
-SEQ_LEN = CFG.seq_len                            # 输入序列长度（回看 K 线根数）
-WINDOW_SIZE = CFG.window_size                    # 滚动标准化/波动率窗口大小
-PRED_LEN = CFG.pred_len                          # 预测未来 K 线根数
-INIT_EPOCHS = CFG.init_epochs                    # 首次训练轮数 (return_dlinear)
-PER_EPOCHS = CFG.per_epochs                      # 每周期增量训练轮数
-LR = CFG.lr                                      # 学习率
-WEIGHT_DECAY = CFG.weight_decay                  # AdamW 权重衰减
-RIDGE_ALPHA = CFG.ridge_alpha                    # 岭回归正则化强度 alpha
-SEED = CFG.seed                                  # 随机种子
-
-# 下单精度与风控阈值
-NOTIONAL_USDT = CFG.notional_usdt                # 固定下单名义金额 / 凯利初始本金 (USDT)
-QTY_STEP = CFG.qty_step                          # 合约下单数量最小步长
-PRICE_PRECISION = CFG.price_precision            # 合约下单价格小数精度
-SIGNAL_THRESHOLD = CFG.signal_threshold          # 信号死区阈值（过滤微小波动）
-STOP_MARKET_RATE = CFG.stop_market_rate          # 开仓后初始止损比例
-TAKE_PROFIT_RATE = CFG.take_profit_rate          # 固定止盈比例（仅 use_take_profit=True 时生效）
-USE_TAKE_PROFIT = CFG.use_take_profit            # 是否挂固定止盈单
-USE_TRAILING_STOP = CFG.use_trailing_stop        # 是否启用移动止损
-TRAILING_STOP_RATE = CFG.trailing_stop_rate      # 移动止损回撤比例
-USE_TRAILING_TAKE_PROFIT = CFG.use_trailing_take_profit  # 是否启用移动止盈
-TRAILING_TP_ACTIVATION_RATE = CFG.trailing_tp_activation_rate
-TRAILING_TP_CALLBACK_RATE = CFG.trailing_tp_callback_rate
-TRADE_FEE_RATE = CFG.trade_fee_rate              # 单边吃单手续费率
-
-# 凯利公式仓位管理参数
-USE_KELLY = CFG.use_kelly                        # 是否启用凯利公式动态计算每次开仓金额
-KELLY_MODE = CFG.kelly_mode                      # trading (按实际盈亏幅度) | classic (二元凯利)
-KELLY_FRACTION = CFG.kelly_fraction              # 分数凯利系数（0.5 = 半凯利）
-KELLY_LOOKBACK = CFG.kelly_lookback              # 滚动统计最近 N 笔平仓（None 表示全部）
-KELLY_MIN_TRADES = CFG.kelly_min_trades          # 最小样本阈值（不足时用默认比例预热）
-KELLY_DEFAULT_FRACTION = CFG.kelly_default_fraction
-KELLY_MIN_FRACTION = CFG.kelly_min_fraction      # 凯利仓位下限
-KELLY_MAX_FRACTION = CFG.kelly_max_fraction      # 凯利仓位上限
-KELLY_USE_LIVE_BALANCE = CFG.use_live_balance    # True 时读取账户总保证金余额作为权益
 
 # 实盘调度与持久化路径
 ORDER_POLL_INTERVAL_SEC = CFG.order_poll_interval_sec
@@ -133,80 +122,9 @@ def _runtime_paths(cfg: StrategyConfig):
 
 MODEL_PATH, KELLY_HISTORY_PATH, KELLY_STATE_PATH = _runtime_paths(CFG)
 
-ZSCORE_FEATURE_COLUMNS = [
-    "openScaled",
-    "highScaled",
-    "lowScaled",
-    "closeScaled",
-    "volumeLogScaled",
-]
-PRICE_KEYS = {"open": 0, "high": 1, "low": 2, "close": 3}
-
 random.seed(SEED)
 np.random.seed(SEED)
 torch.manual_seed(SEED)
-
-
-def symmetric_order_qty(notional: Decimal, close_price: float, sign: int, step: Decimal = QTY_STEP) -> Decimal:
-    """对称向下截断仓位精度（避免负数使用 ROUND_FLOOR 多开一手）。"""
-    return order_quantity(notional, close_price, sign, step)
-
-
-def state3(
-    restored,
-    quant,
-    close_price,
-    threshold: float = SIGNAL_THRESHOLD,
-    notional: Decimal = NOTIONAL_USDT,
-    signal_mode: str = "horizon",
-    pred_len: int = PRED_LEN,
-    qty_step: Decimal = QTY_STEP,
-) -> Decimal:
-    """根据预测未来路径与当前收盘价生成仓位变动量。"""
-    quant = Decimal(str(quant))
-    pred_closes = restored["close"][:pred_len]
-
-    if signal_mode == "horizon":
-        target_close = float(pred_closes[-1])
-        expected_ret = (target_close - close_price) / close_price
-        if expected_ret < -threshold:
-            logger.info("Signal: SELL (expected_ret=%.4f%% < -%.4f%%)", expected_ret * 100, threshold * 100)
-            if quant > 0:
-                return -quant
-            if quant == 0:
-                return symmetric_order_qty(notional, close_price, sign=-1, step=qty_step)
-            return Decimal("0")
-        if expected_ret > threshold:
-            logger.info("Signal: BUY (expected_ret=%.4f%% > +%.4f%%)", expected_ret * 100, threshold * 100)
-            if quant == 0:
-                return symmetric_order_qty(notional, close_price, sign=1, step=qty_step)
-            if quant < 0:
-                return -quant
-            return Decimal("0")
-        logger.info("Signal: HOLD (expected_ret=%.4f%% within ±%.4f%%)", expected_ret * 100, threshold * 100)
-        return Decimal("0")
-
-    min_close = float(min(pred_closes))
-    max_close = float(max(pred_closes))
-
-    if close_price > max_close * (1.0 + threshold):
-        logger.info("Signal: SELL (close=%.2f > max_pred*(1+thr)=%.2f)", close_price, max_close * (1.0 + threshold))
-        if quant > 0:
-            return -quant
-        if quant == 0:
-            return symmetric_order_qty(notional, close_price, sign=-1, step=qty_step)
-        return Decimal("0")
-
-    if close_price < min_close * (1.0 - threshold):
-        logger.info("Signal: BUY (close=%.2f < min_pred*(1-thr)=%.2f)", close_price, min_close * (1.0 - threshold))
-        if quant == 0:
-            return symmetric_order_qty(notional, close_price, sign=1, step=qty_step)
-        if quant < 0:
-            return -quant
-        return Decimal("0")
-
-    logger.info("Signal: HOLD (close=%.2f within [%.2f, %.2f])", close_price, min_close, max_close)
-    return Decimal("0")
 
 
 def _wait_for_position_fill(
@@ -448,82 +366,40 @@ def execute_trade_plan(
 
 
 def _train_and_predict(kline_df, cfg: StrategyConfig = CFG, model_path: Path = MODEL_PATH):
-    current_close = float(kline_df["close"].to_numpy()[-1])
-    if cfg.strategy_mode == "return_ridge":
-        feat_df = build_return_features(kline_df, vol_window=cfg.window_size, include_time=False)
-        data_np = feat_df[RETURN_FEATURE_COLUMNS].to_numpy(dtype=np.float64)
-        model = train_only(
-            data=data_np,
-            seq_len=cfg.seq_len,
-            pred_len=cfg.pred_len,
-            seed=cfg.seed,
-            log=True,
-            model_type="ridge_linear",
-            alpha=cfg.ridge_alpha,
-        )
-        save_model(
-            model,
-            str(model_path),
-            model_type="ridge_linear",
-            model_kwargs={"alpha": cfg.ridge_alpha},
-        )
-        scaled_pred = predict(data_np[-cfg.seq_len:], model)
-        restored = restore_return_predictions(scaled_pred, current_close, close_feat_idx=3)
-        return restored, current_close
+    """实盘适配层：加载/保存检查点，训练与预测交给共享策略核心。"""
+    model = None
+    if cfg.strategy_mode == "return_dlinear" and model_path.exists():
+        try:
+            model = load_model(str(model_path))
+        except Exception as exc:
+            logger.warning("Failed to load existing checkpoint %s (%s); retraining.", model_path, exc)
 
-    if cfg.strategy_mode == "return_dlinear":
-        feat_df = build_return_features(kline_df, vol_window=cfg.window_size, include_time=False)
-        data_np = feat_df[RETURN_FEATURE_COLUMNS].to_numpy(dtype=np.float64)
-        model = None
-        epochs = cfg.init_epochs
-        if model_path.exists():
-            try:
-                model = load_model(str(model_path))
-                epochs = cfg.per_epochs
-            except Exception as exc:
-                logger.warning("Failed to load existing checkpoint %s (%s); retraining.", model_path, exc)
-                model = None
+    def save_checkpoint(trained_model):
+        if cfg.strategy_mode == "return_ridge":
+            model_type = "ridge_linear"
+            model_kwargs = {"alpha": cfg.ridge_alpha}
+        else:
+            model_type = "channel_dlinear"
+            model_kwargs = {"use_nlinear": False, "cross_channel": True}
+        save_model(trained_model, str(model_path), model_type=model_type, model_kwargs=model_kwargs)
 
-        model = train_only(
-            model=model,
-            data=data_np,
-            seq_len=cfg.seq_len,
-            pred_len=cfg.pred_len,
-            epochs=epochs,
-            lr=cfg.lr,
-            weight_decay=cfg.weight_decay,
-            loss_type="huber",
-            seed=cfg.seed,
-            log=True,
-            model_type="channel_dlinear",
-            use_nlinear=False,
-            cross_channel=True,
-        )
-        save_model(
-            model,
-            str(model_path),
-            model_type="channel_dlinear",
-            model_kwargs={"use_nlinear": False, "cross_channel": True},
-        )
-        scaled_pred = predict(data_np[-cfg.seq_len:], model)
-        restored = restore_return_predictions(scaled_pred, current_close, close_feat_idx=3)
-        return restored, current_close
-
-    # 兼容旧 Z-Score 模式
-    raw_data = kline_df.copy()
-    stand_features(kline_df, cfg.window_size, include_time=False)
-    data_np = kline_df[ZSCORE_FEATURE_COLUMNS].to_numpy(dtype=np.float64)
-    model = train_only(
-        data=data_np,
+    restored, current_close, _ = predict_from_window(
+        kline_df,
+        strategy_mode=cfg.strategy_mode,
+        model_state=model,
         seq_len=cfg.seq_len,
+        window_size=cfg.window_size,
         pred_len=cfg.pred_len,
-        epochs=cfg.per_epochs,
+        ridge_alpha=cfg.ridge_alpha,
+        init_epochs=cfg.init_epochs,
+        per_epochs=cfg.per_epochs,
         lr=cfg.lr,
+        weight_decay=cfg.weight_decay,
         seed=cfg.seed,
-        log=False,
+        log=True,
+        copy_input=False,
+        on_model_trained=save_checkpoint,
     )
-    scaled_pred = predict(data_np[-cfg.seq_len:], model)
-    restored = restore_predictions_included_self(scaled_pred, raw_data, cfg.window_size, PRICE_KEYS)
     return restored, current_close
 
 

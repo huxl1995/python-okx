@@ -32,7 +32,12 @@ from dline.risk import (
     update_trailing_risk_state,
 )
 from dline.stand import CSNStand, Type
-from example.backtest_walkforward import BacktestConfig, run_single_backtest
+try:
+    from example.backtest_walkforward import BacktestConfig, run_single_backtest
+except ModuleNotFoundError as exc:
+    if exc.name != "example.backtest_walkforward":
+        raise
+    BacktestConfig = run_single_backtest = None
 from example.run_realtime_zscore import predict_from_window, simBTC
 import run.run_realtime_zscore as live_runner
 from run.run_realtime_zscore import execute_trade_plan, state3, symmetric_order_qty
@@ -275,6 +280,7 @@ class TestLiveTradingSafety(unittest.TestCase):
         self.assertEqual(len(algo_calls), 0)
 
 
+@unittest.skipIf(BacktestConfig is None, "独立 backtest_walkforward 模块已不在当前项目中")
 class TestWalkForwardBacktest(unittest.TestCase):
     def test_backtest_smoke(self):
         df = _make_sample_klines(150)
@@ -300,16 +306,11 @@ class TestExampleLiveStrategyParity(unittest.TestCase):
     def test_predict_from_window_matches_live_runner(self):
         df = _make_sample_klines(120)
         with tempfile.TemporaryDirectory() as tmpdir:
-            orig_path = live_runner.MODEL_PATH
-            orig_mode = live_runner.STRATEGY_MODE
-            try:
-                live_runner.MODEL_PATH = Path(tmpdir) / "live_model.pt"
-                live_runner.STRATEGY_MODE = "return_ridge"
-                live_restored, live_close = live_runner._train_and_predict(df.copy())
-                sim_restored, sim_close, _ = predict_from_window(df.copy(), strategy_mode="return_ridge")
-            finally:
-                live_runner.MODEL_PATH = orig_path
-                live_runner.STRATEGY_MODE = orig_mode
+            cfg = replace(live_runner.CFG, strategy_mode="return_ridge")
+            live_restored, live_close = live_runner._train_and_predict(
+                df.copy(), cfg=cfg, model_path=Path(tmpdir) / "live_model.pt"
+            )
+            sim_restored, sim_close, _ = predict_from_window(df.copy(), strategy_mode="return_ridge")
 
         self.assertEqual(live_close, sim_close)
         np.testing.assert_allclose(live_restored["close"], sim_restored["close"], rtol=1e-10, atol=1e-10)
